@@ -1,0 +1,13 @@
+{
+  "name": "ellonavi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nav Cam: camera and a following map on one phone page, with route guidance, recorded into one video.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

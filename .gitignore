@@ -1,0 +1,9 @@
+node_modules/
+*.log
+.env
+*.pem
+*.key
+*.pfx
+data/
+cert/
+test-output/

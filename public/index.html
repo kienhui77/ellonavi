@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Nav Cam</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1115'/%3E%3Cpath d='M32 10 52 52 32 42 12 52Z' fill='%231f6feb' stroke='%23fff' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+  :root { --bg: #0f1115; --panel: #181b21; --text: #e9ecf1; --muted: #9aa3b2; --line: #2a2f38; --accent: #4c8dff; --danger: #e5342b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+  button { font: inherit; }
+  .hidden { display: none !important; }
+
+  /* One page, two halves: camera and map. Top and bottom on an upright phone, side by side when turned. */
+  #stage { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #camPane { position: relative; flex: 0 0 42%; background: #000; overflow: hidden; touch-action: none; border-bottom: 2px solid #000; }
+  #mapPane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }
+  @media (orientation: landscape) {
+    #stage { flex-direction: row; }
+    #camPane { flex: 0 0 50%; border-bottom: 0; border-right: 2px solid #000; }
+  }
+  #cam { width: 100%; height: 100%; object-fit: cover; display: block; background: #000; }
+  #cam.mirror { transform: scaleX(-1); }
+  #map { position: absolute; inset: 0; }
+
+  .chip { position: absolute; z-index: 5; background: rgba(10,12,16,.66); color: #fff; border-radius: 12px; padding: 6px 10px; font-size: 13px; font-weight: 600; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  .ob { position: absolute; z-index: 5; height: 40px; padding: 0 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 12px; background: rgba(10,12,16,.66); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  .ob:active { background: rgba(76,141,255,.6); }
+
+  #ar { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
+  #camLabel { left: 10px; top: max(10px, env(safe-area-inset-top)); }
+  #flipBtn { right: 10px; top: max(10px, env(safe-area-inset-top)); }
+  #camMsg { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; text-align: center; padding: 20px; color: #fff; background: rgba(0,0,0,.75); }
+  #camMsg p { margin: 0 0 12px; max-width: 320px; }
+  #camMsg button { height: 42px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; }
+
+  #speed { left: 10px; top: 10px; display: grid; grid-template-columns: auto auto; column-gap: 6px; align-items: baseline; padding: 6px 12px; }
+  #spdNum { font-size: 30px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  #speed .unit { font-size: 12px; color: #d5dbe6; }
+  #gpsNote { grid-column: 1 / -1; font-size: 11.5px; font-weight: 600; color: #d5dbe6; max-width: 190px; }
+  #modeBar { position: absolute; z-index: 5; right: 10px; top: 10px; display: flex; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255,255,255,.25); background: rgba(10,12,16,.66); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  #modeBar button { height: 40px; padding: 0 11px; border: 0; background: none; color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  #modeBar button.on { background: var(--accent); }
+  #destBtn { left: 10px; top: 84px; }
+  #destBtn.on { background: rgba(229,52,43,.82); border-color: transparent; }
+  #recentre { right: 10px; top: 60px; background: var(--accent); border-color: transparent; }
+  @media (orientation: landscape) and (max-height: 500px) { #speed, #modeBar { top: max(10px, env(safe-area-inset-top)); } #destBtn { top: calc(max(10px, env(safe-area-inset-top)) + 74px); } #recentre { top: calc(max(10px, env(safe-area-inset-top)) + 50px); } }
+
+  #recBtn { position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: max(18px, env(safe-area-inset-bottom)); height: 58px; min-width: 58px; padding: 0 20px; border-radius: 29px; border: 3px solid #fff; background: var(--danger); color: #fff; font-size: 15px; font-weight: 800; cursor: pointer; box-shadow: 0 3px 14px rgba(0,0,0,.5); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #recBtn.on { background: #16181d; border-color: var(--danger); animation: recPulse 1.2s ease-in-out infinite; }
+  @keyframes recPulse { 50% { box-shadow: 0 0 0 6px rgba(229,52,43,.45); } }
+
+  .cover { position: fixed; inset: 0; z-index: 100; display: flex; padding: 20px; background: rgba(10,12,16,.9); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .sheet { margin: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 22px; width: 100%; max-width: 380px; text-align: center; -webkit-user-select: text; user-select: text; }
+  .sheet h1 { margin: 0 0 8px; font-size: 22px; }
+  .sheet h2 { margin: 0 0 8px; font-size: 18px; }
+  .sheet p { margin: 0 0 10px; color: var(--muted); }
+  .sheet .big { width: 100%; height: 50px; margin-top: 8px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font-size: 16px; font-weight: 700; cursor: pointer; }
+  .sheet .plain { width: 100%; height: 44px; margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--text); font-weight: 600; cursor: pointer; }
+  .sheet video { width: 100%; max-height: 46vh; border-radius: 10px; background: #000; margin-bottom: 8px; }
+  @media (max-height: 520px) { .cover { padding: 10px; } .sheet { padding: 14px; max-width: 460px; } .sheet video { max-height: 38vh; } }
+  #destCover .sheet { margin: 0 auto auto; text-align: left; max-width: 460px; }
+  #destForm { display: flex; gap: 8px; }
+  #destInput { flex: 1; min-width: 0; height: 48px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 16px; }
+  #destForm button { height: 48px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; }
+  #destNote { margin: 10px 2px 4px; min-height: 20px; font-size: 13px; }
+  #destList { max-height: 46vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .dest { display: block; width: 100%; text-align: left; padding: 10px 8px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); cursor: pointer; }
+  .dest:active { background: rgba(76,141,255,.25); }
+  .dest b { display: block; font-size: 15px; }
+  .dest span { display: block; color: var(--muted); font-size: 12.5px; }
+  .fine { font-size: 12px; }
+  #recNote { min-height: 20px; color: var(--text); font-size: 13.5px; }
+  .maplibregl-ctrl-attrib { font-size: 10px; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="camPane">
+    <video id="cam" playsinline muted autoplay></video>
+    <canvas id="ar"></canvas>
+    <div id="camLabel" class="chip hidden">Back camera</div>
+    <button id="flipBtn" class="ob hidden" type="button">🔄 Flip camera</button>
+    <div id="camMsg" class="hidden"><div><p id="camMsgText"></p><button id="camRetry" type="button">Turn on camera</button></div></div>
+  </div>
+  <div id="mapPane">
+    <div id="map"></div>
+    <div id="speed" class="chip"><b id="spdNum">–</b><span class="unit">km/h</span><span id="gpsNote">Waiting to start</span></div>
+    <div id="modeBar">
+      <button type="button" data-mode="course">Direction up</button>
+      <button type="button" data-mode="north">North up</button>
+    </div>
+    <button id="destBtn" class="ob hidden" type="button">🔍 Where to?</button>
+    <button id="recentre" class="ob hidden" type="button">◎ Back to me</button>
+  </div>
+</div>
+
+<button id="recBtn" class="hidden" type="button">⏺ Record</button>
+
+<div id="startCover" class="cover">
+  <div class="sheet">
+    <h1>Nav Cam</h1>
+    <p>Your camera and a map that follows you, together on one screen. Tap <b>Where to?</b> for a route, and <b>Record</b> to film both into one video.</p>
+    <p>Your phone will ask to use the camera and your location. The video stays on this phone. Map pictures are downloaded, and when you ask for a route the place you type and your position go to free OpenStreetMap services to work it out.</p>
+    <button id="startBtn" class="big" type="button">Start</button>
+  </div>
+</div>
+
+<div id="destCover" class="cover hidden">
+  <div class="sheet">
+    <h2>Where to?</h2>
+    <form id="destForm" autocomplete="off">
+      <input id="destInput" type="search" enterkeyhint="search" placeholder="Place, street or address" autocomplete="off" autocorrect="off" spellcheck="false">
+      <button type="submit">Search</button>
+    </form>
+    <p id="destNote"></p>
+    <div id="destList"></div>
+    <button id="destCancel" class="plain" type="button">Cancel</button>
+    <p class="fine" style="margin:10px 0 0">The words you type go to a free place search (Photon). Your position and the place you pick go to the free OpenStreetMap route service. Directions are a guide only: follow the road signs and the traffic.</p>
+  </div>
+</div>
+
+<div id="recModal" class="cover hidden">
+  <div class="sheet">
+    <h2>Your recording</h2>
+    <video id="recVideo" controls playsinline></video>
+    <p id="recInfo"></p>
+    <p id="recNote"></p>
+    <button id="recSave" class="big" type="button">Save to phone</button>
+    <button id="recClose" class="plain" type="button">Close</button>
+  </div>
+</div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="nav.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const p2 = n => String(n).padStart(2, '0');
+const fmtClock = s => { s = Math.max(0, s | 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return h ? `${h}:${p2(m)}:${p2(ss)}` : `${m}:${p2(ss)}`; };
+const emptyFC = () => ({ type: 'FeatureCollection', features: [] });
+const rad = d => d * Math.PI / 180;
+// Distance in metres and compass direction (0 = north, clockwise) between two { lat, lng } points.
+function dist(a, b) {
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 12742000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function bearing(a, b) {
+  const y = Math.sin(rad(b.lng - a.lng)) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lng - a.lng));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+// ---- map: the same look as the tracker dashboard (satellite, road names, 3D buildings, tilt and rotate) ----
+let mapReady = false;
+const map = new maplibregl.Map({
+  container: 'map',
+  attributionControl: { compact: true },
+  center: [101.6958, 3.1466], zoom: 15, pitch: 50, bearing: 0, maxPitch: 75,
+  style: {
+    version: 8,
+    sources: {
+      sat: { type: 'raster', tileSize: 256, maxzoom: 19,
+        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+        attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics' },
+      labels: { type: 'raster', tileSize: 256,
+        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}'],
+        attribution: '&copy; Esri' },
+      ofm: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
+    },
+    layers: [
+      { id: 'sat', type: 'raster', source: 'sat' },
+      { id: 'labels', type: 'raster', source: 'labels', paint: { 'raster-opacity': 0.9 } },
+      { id: 'buildings3d', type: 'fill-extrusion', source: 'ofm', 'source-layer': 'building', minzoom: 14,
+        paint: {
+          'fill-extrusion-color': '#cfc7ba',
+          'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6],
+          'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+          'fill-extrusion-opacity': 0.72,
+        } },
+    ],
+  },
+});
+map.touchZoomRotate.enableRotation();
+if (map.touchPitch) map.touchPitch.enable();
+
+// The "you are here" arrow, drawn once and handed to the map as a picture. It points north; the map turns it.
+function arrowImage() {
+  const s = 96, c = document.createElement('canvas'); c.width = c.height = s;
+  const x = c.getContext('2d');
+  x.beginPath(); x.moveTo(48, 8); x.lineTo(82, 84); x.lineTo(48, 68); x.lineTo(14, 84); x.closePath();
+  x.lineJoin = 'round'; x.lineWidth = 9; x.strokeStyle = '#fff'; x.stroke();
+  x.fillStyle = '#1f6feb'; x.fill();
+  return x.getImageData(0, 0, s, s);
+}
+map.on('load', () => {
+  map.addImage('me-arrow', arrowImage(), { pixelRatio: 2 });
+  // Where you have been (a blue line on the ground) and where you are (a dot, or an arrow once you are moving).
+  map.addSource('trail', { type: 'geojson', data: emptyFC() });
+  map.addLayer({ id: 'trail-line', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#4c8dff', 'line-width': 5, 'line-opacity': 0.85 } }, 'buildings3d');
+  map.addSource('me', { type: 'geojson', data: emptyFC() });
+  // The pale circle is how sure the phone is of the position, in real metres.
+  const accPx = ['/', ['get', 'acc'], ['get', 'mpp0']];
+  map.addLayer({ id: 'me-acc', type: 'circle', source: 'me',
+    paint: { 'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 0, accPx, 22, ['*', accPx, 4194304]],
+      'circle-color': '#4c8dff', 'circle-opacity': 0.18, 'circle-pitch-alignment': 'map' } });
+  map.addLayer({ id: 'me-dot', type: 'circle', source: 'me', filter: ['!', ['has', 'course']],
+    paint: { 'circle-radius': 9, 'circle-color': '#1f6feb', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
+  map.addLayer({ id: 'me-arrow', type: 'symbol', source: 'me', filter: ['has', 'course'],
+    layout: { 'icon-image': 'me-arrow', 'icon-rotate': ['get', 'course'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map',
+      'icon-allow-overlap': true, 'icon-ignore-placement': true } });
+  // Fold the map credit down to its small "i" button (tap it to read), so the Record button does not cover it.
+  navMapInit();
+  const credit = document.querySelector('.maplibregl-ctrl-attrib');
+  if (credit) { credit.classList.remove('maplibregl-compact-show'); credit.removeAttribute('open'); }
+  mapReady = true;
+});
+
+// ---- position ----
+const WATCH_OPTS = { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 };
+let watchId = null;
+let fix = null;          // the newest real position from the phone: { lat, lng, acc, t }
+let speed = null;        // metres per second, or null when not known
+let course = null;       // direction of travel in degrees, or null until you have moved
+let anchor = null;       // the spot the direction is measured from when the phone gives none
+let shown = null;        // where the arrow is drawn right now; it glides toward `fix`
+let shownCourse = null, shownAcc = null;
+let trail = [];          // [lng, lat] points already travelled
+let geoErr = '';
+
+function startGps() {
+  if (!navigator.geolocation) { geoErr = 'This browser has no location.'; gpsNote(); return; }
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = navigator.geolocation.watchPosition(onFix, onGeoError, WATCH_OPTS);
+  gpsNote();
+}
+function onGeoError(e) {
+  geoErr = e && e.code === 1 ? 'Location is blocked. Allow it for this page, then reload.' : 'Looking for GPS…';
+  gpsNote();
+}
+function onFix(pos) {
+  const c = pos.coords, t = pos.timestamp || Date.now();
+  const f = { lat: c.latitude, lng: c.longitude, acc: c.accuracy || 0, t };
+  if (!isFinite(f.lat) || !isFinite(f.lng)) return;
+  geoErr = '';
+  // Speed: the phone's own figure when it gives one, otherwise worked out from the last two positions.
+  let s = typeof c.speed === 'number' && c.speed >= 0 ? c.speed : null;
+  if (s == null && fix && t > fix.t) { const d = dist(fix, f), dt = (t - fix.t) / 1000; if (dt >= 0.3 && dt < 15) s = d > 2 ? d / dt : 0; }
+  speed = s;
+  // Direction: the phone's own figure while moving, otherwise from one spot to the next once clearly moved.
+  if (typeof c.heading === 'number' && isFinite(c.heading) && s != null && s > 0.8) { course = (c.heading + 360) % 360; anchor = f; }
+  else if (!anchor) anchor = f;
+  else if (dist(anchor, f) > Math.max(8, Math.min(f.acc, 25))) { course = bearing(anchor, f); anchor = f; }
+  // Trail: only add a point after really moving, and not from a wild reading.
+  const last = trail[trail.length - 1];
+  if (f.acc <= 60 && (!last || dist({ lat: last[1], lng: last[0] }, f) > 3)) {
+    trail.push([f.lng, f.lat]); if (trail.length > 6000) trail.splice(0, trail.length - 6000);
+    if (mapReady && trail.length > 1) map.getSource('trail').setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: trail } });
+  }
+  fix = f;
+  gpsNote();
+  navOnFix(f);
+}
+function gpsNote() {
+  const kmh = speed == null ? null : Math.round(speed * 3.6);
+  const n = fix && kmh != null ? String(kmh) : '–';
+  if ($('spdNum').textContent !== n) $('spdNum').textContent = n;
+  let t;
+  if (geoErr && (!fix || Date.now() - fix.t > 15000)) t = geoErr;
+  else if (!fix) t = watchId == null ? 'Waiting to start' : 'Finding your location…';
+  else if (Date.now() - fix.t > 15000) t = 'No new position for ' + fmtClock((Date.now() - fix.t) / 1000);
+  else t = 'GPS accurate to ' + Math.round(fix.acc) + ' m';
+  if ($('gpsNote').textContent !== t) $('gpsNote').textContent = t;
+}
+setInterval(gpsNote, 1000);
+
+function meFC() {
+  if (!shown) return emptyFC();
+  const props = { acc: Math.min(shownAcc || 0, 300), mpp0: 78271.517 * Math.cos(rad(shown.lat)) };
+  if (shownCourse != null) props.course = shownCourse;
+  return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [shown.lng, shown.lat] } }] };
+}
+
+// ---- the map follows you: Direction up (you sit low, road ahead on top) or North up (you in the middle) ----
+const MODE_KEY = 'navcam-mode';
+const FOLLOW_LOW = 0.72;   // in Direction up you sit this far down the map
+let follow = true, mode = 'course', followPad = 0, zoomTo = null, firstJump = true;
+let followDown = false, followTouches = 0, followHoldUntil = 0, lastAt = 0;
+try { if (localStorage.getItem(MODE_KEY) === 'north') mode = 'north'; } catch {}
+
+function renderMode() {
+  document.querySelectorAll('#modeBar [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $('recentre').classList.toggle('hidden', follow);
+}
+function setFollow(on) {
+  if (follow === on) return;
+  follow = on;
+  // While following, zooming keeps you in place instead of zooming toward the fingers.
+  const o = on ? { around: 'center' } : undefined;
+  map.scrollZoom.disable(); map.scrollZoom.enable(o);
+  map.touchZoomRotate.disable(); map.touchZoomRotate.enable(o); map.touchZoomRotate.enableRotation();
+  if (on && map.getZoom() < 15) zoomTo = 17.5;
+  renderMode();
+}
+// Your own hands win: while you zoom, tilt or press on the map, it is left alone.
+function followBusy() {
+  if (followDown || followTouches > 0 || performance.now() < followHoldUntil || map.isEasing()) return true;
+  return [map.scrollZoom, map.dragPan, map.dragRotate, map.touchZoomRotate, map.touchPitch, map.boxZoom].some(h => h && h.isActive && h.isActive());
+}
+function followStep(ease) {
+  if (!follow || !mapReady || !shown) return;
+  if (firstJump) {   // the first real position: go straight there, no long slide across the world
+    firstJump = false;
+    followPad = mode === 'course' ? Math.round(map.getContainer().clientHeight * (2 * FOLLOW_LOW - 1)) : 0;
+    map.jumpTo({ center: [shown.lng, shown.lat], zoom: 17.5, padding: { top: followPad, bottom: 0, left: 0, right: 0 } });
+    return;
+  }
+  if (followBusy()) return;
+  const o = {};
+  const padWant = mode === 'course' ? Math.round(map.getContainer().clientHeight * (2 * FOLLOW_LOW - 1)) : 0;
+  if (Math.abs(padWant - followPad) > 0.5) {
+    followPad = Math.abs(padWant - followPad) < 2 ? padWant : followPad + (padWant - followPad) * ease(200);
+    o.padding = { top: followPad, bottom: 0, left: 0, right: 0 };
+  }
+  const c = map.getCenter(), mid = map.project(c), pt = map.project([shown.lng, shown.lat]);
+  const d = Math.hypot(pt.x - mid.x, pt.y - mid.y);
+  if (d > 0.5) { const k = d < 2 ? 1 : ease(70); o.center = [c.lng + (shown.lng - c.lng) * k, c.lat + (shown.lat - c.lat) * k]; }
+  const want = mode === 'north' ? 0 : shownCourse;   // Direction up waits until you have moved
+  if (want != null) {
+    const b = map.getBearing(), diff = ((want - b + 540) % 360) - 180;
+    if (Math.abs(diff) > 0.2) o.bearing = b + (Math.abs(diff) < 1 ? diff : diff * ease(220));
+  }
+  if (zoomTo != null) {
+    const z = map.getZoom(), dz = zoomTo - z;
+    if (Math.abs(dz) < 0.02) zoomTo = null; else o.zoom = z + dz * ease(140);
+  }
+  if (o.center || o.padding || o.bearing != null || o.zoom != null) map.jumpTo(o);
+}
+(function () {
+  const box = map.getContainer();
+  box.addEventListener('wheel', () => { followHoldUntil = performance.now() + 300; zoomTo = null; }, { capture: true, passive: true });
+  box.addEventListener('mousedown', () => { followDown = true; }, true);
+  window.addEventListener('mouseup', () => { followDown = false; });
+  window.addEventListener('mousemove', e => { if (followDown && e.buttons === 0) followDown = false; });
+  window.addEventListener('blur', () => { followDown = false; followTouches = 0; });
+  const touch = e => { followTouches = e.touches.length; if (followTouches > 1) zoomTo = null; };
+  ['touchstart', 'touchend', 'touchcancel'].forEach(t => box.addEventListener(t, touch, { capture: true, passive: true }));
+})();
+// Dragging the map away by hand means "let me look around": stop following (a two-finger pinch does not count).
+map.on('dragstart', e => {
+  const oe = e.originalEvent; if (!follow || !oe) return;
+  if (oe.touches && oe.touches.length > 1) return;
+  setFollow(false);
+});
+$('recentre').onclick = () => setFollow(true);
+$('modeBar').onclick = e => {
+  const b = e.target.closest('[data-mode]'); if (!b) return;
+  mode = b.dataset.mode;
+  try { localStorage.setItem(MODE_KEY, mode); } catch {}
+  if (!follow) setFollow(true);
+  renderMode();
+};
+
+// Runs every screen frame: glide the arrow, move the map, and (while recording) copy the camera picture.
+function step(now) {
+  requestAnimationFrame(step);
+  const dt = Math.min(1000, Math.max(1, now - (lastAt || now - 16))); lastAt = now;
+  const ease = ms => 1 - Math.exp(-dt / ms);
+  if (fix && mapReady) {
+    let changed = false;
+    if (!shown) { shown = { lat: fix.lat, lng: fix.lng }; changed = true; }
+    else {
+      const d = dist(shown, fix);
+      if (d > 0.03) { const k = d > 300 ? 1 : ease(450); shown.lat += (fix.lat - shown.lat) * k; shown.lng += (fix.lng - shown.lng) * k; changed = true; }
+    }
+    if (course != null) {
+      if (shownCourse == null) { shownCourse = course; changed = true; }
+      else { const diff = ((course - shownCourse + 540) % 360) - 180; if (Math.abs(diff) > 0.3) { shownCourse = (shownCourse + diff * ease(250) + 360) % 360; changed = true; } }
+    }
+    if (shownAcc !== fix.acc) { shownAcc = fix.acc; changed = true; }
+    if (changed) map.getSource('me').setData(meFC());
+  }
+  followStep(ease);
+  navFrame(ease);
+  if (recState) recCamFrame();
+}
+requestAnimationFrame(step);
+
+// ---- camera: the back camera first (it looks at the road ahead); Flip switches to the selfie camera ----
+const video = $('cam');
+let camStream = null, facing = 'environment', camBusy = false;
+const camLive = () => !!(camStream && camStream.getVideoTracks().some(t => t.readyState === 'live') && video.videoWidth);
+function stopCam() {
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  video.srcObject = null;
+}
+function camMsg(text) {
+  $('camMsg').classList.toggle('hidden', !text);
+  $('camMsgText').textContent = text || '';
+  $('camLabel').classList.toggle('hidden', !!text);
+}
+async function startCam(want) {
+  if (camBusy) return; camBusy = true;
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      camMsg(window.isSecureContext ? 'This browser cannot use the camera.' : 'The camera only works on a secure (https) address.');
+      return;
+    }
+    stopCam();
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: want }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    camStream = s; facing = want;
+    // If the phone takes the camera away (a call, another app), say so instead of showing a frozen picture.
+    s.getVideoTracks().forEach(t => t.addEventListener('ended', () => { if (camStream === s) camMsg('The camera stopped.'); }));
+    video.srcObject = s;
+    video.classList.toggle('mirror', want === 'user');
+    try { await video.play(); } catch {}
+    $('camLabel').textContent = want === 'user' ? 'Selfie camera' : 'Back camera';
+    $('flipBtn').classList.remove('hidden');
+    camMsg('');
+  } catch (e) {
+    const n = e && e.name;
+    camMsg(n === 'NotAllowedError' || n === 'SecurityError' ? 'The camera is blocked. Allow it for this page, then tap the button.'
+      : n === 'NotFoundError' || n === 'OverconstrainedError' ? 'No camera was found on this device.'
+      : n === 'NotReadableError' ? 'The camera is being used by another app.'
+      : 'The camera could not be turned on.');
+  } finally { camBusy = false; }
+}
+$('flipBtn').onclick = () => startCam(facing === 'user' ? 'environment' : 'user');
+$('camRetry').onclick = () => startCam(facing);
+
+// ---- keep the screen on, and pick things up again when the page comes back ----
+let wakeLock = null, started = false;
+async function keepAwake() {
+  if (!('wakeLock' in navigator) || (wakeLock && !wakeLock.released)) return;
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !started) return;
+  keepAwake();
+  if (!camStream || !camStream.getVideoTracks().some(t => t.readyState === 'live')) startCam(facing);
+  else video.play().catch(() => {});
+});
+
+$('startBtn').onclick = () => {
+  started = true;
+  $('startCover').classList.add('hidden');
+  $('recBtn').classList.remove('hidden');
+  $('destBtn').classList.remove('hidden');
+  map.resize();
+  startGps();
+  startCam('environment');
+  keepAwake();
+  warmStart();
+};
+renderMode();
+
+// ---- record: camera and map into one video ----
+// A web page on a phone cannot film the screen, so this builds the picture itself. A hidden canvas is laid
+// out like the page was when Record was pressed; the camera picture is copied onto its camera half every
+// frame, the map picture onto its map half each time the map redraws (the only moment a map picture can be
+// copied), and that canvas is recorded. The video keeps that layout: turning the phone during a recording
+// re-fits each half instead of shrinking the picture.
+const REC_MAX_MS = 10 * 60 * 1000;   // stops by itself after 10 minutes, to keep the file a size a phone can save
+let recState = null, recFile = null;
+function recMime() {
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) return null;
+  return ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || null;
+}
+// Some browsers need several seconds to get their video encoder going the first time it is used, and the
+// start of the first recording is lost meanwhile (measured on Chrome on a PC). A few seconds of throwaway
+// recording of a tiny blank picture, made when Start is pressed and then discarded, gets that over with.
+let warm = null;
+function warmStart() {
+  const mime = recMime(); if (!mime || warm || recState) return;
+  try {
+    const c = document.createElement('canvas'); c.width = 320; c.height = 240;
+    c.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';
+    document.body.appendChild(c);
+    const x = c.getContext('2d'), stream = c.captureStream(30);
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 250000 });
+    rec.ondataavailable = () => {};
+    let n = 0;
+    const draw = setInterval(() => { n++; x.fillStyle = n % 2 ? '#101010' : '#181818'; x.fillRect(0, 0, 320, 240); }, 60);
+    const w = warm = { stop() { if (warm === w) warm = null; clearInterval(draw); clearTimeout(end); try { rec.stop(); } catch {} try { stream.getTracks().forEach(t => t.stop()); } catch {} c.remove(); } };
+    const end = setTimeout(() => w.stop(), 6000);
+    rec.start();
+  } catch { warm = null; }
+}
+function warmStop() { if (warm) warm.stop(); }
+function recButton() {
+  const b = $('recBtn'), st = recState;
+  b.classList.toggle('on', !!st);
+  const t = st ? '⏹ Stop ' + fmtClock((Date.now() - st.t0) / 1000) : '⏺ Record';
+  if (b.textContent !== t) b.textContent = t;
+}
+function recStart() {
+  const mime = recMime();
+  if (!mime) { alert('This browser cannot record video from a web page.'); return; }
+  if (recFile) recForget();
+  const S = $('stage').getBoundingClientRect(), C = $('camPane').getBoundingClientRect();
+  if (!S.width || !S.height) return;
+  warmStop();
+  // A standard video size (720 x 1280 upright, 1280 x 720 sideways): the sizes every phone's video encoder handles.
+  const upright = S.height >= S.width;
+  const canvas = document.createElement('canvas');
+  canvas.width = upright ? 720 : 1280; canvas.height = upright ? 1280 : 720;
+  // Kept on the page (too small to see): some phones only produce frames from a canvas that is on the page.
+  canvas.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';
+  document.body.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const stream = canvas.captureStream(30);
+  let rec;
+  try { rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2500000 }); }
+  catch { canvas.remove(); alert('This browser cannot record video from a web page.'); return; }
+  // The two halves are laid out in the video the way they are on the page: camera on top (or on the left),
+  // in the same proportion. Sizes below are in "phone points" (the video is treated as 390 points across its
+  // short side), and u turns points into video pixels, so the writing comes out the same size on any screen.
+  const u = Math.min(canvas.width, canvas.height) / 390, UW = canvas.width / u, UH = canvas.height / u;
+  const f = upright ? C.height / S.height : C.width / S.width;
+  const st = recState = { rec, canvas, ctx, stream, chunks: [], mime, t0: Date.now(), u,
+    cam: upright ? { x: 0, y: 0, w: UW, h: UH * f } : { x: 0, y: 0, w: UW * f, h: UH },
+    map: upright ? { x: 0, y: UH * f, w: UW, h: UH * (1 - f) } : { x: UW * f, y: 0, w: UW * (1 - f), h: UH } };
+  rec.ondataavailable = e => { if (e.data && e.data.size) st.chunks.push(e.data); };
+  rec.onstop = () => recDone(st);
+  map.on('render', recMapFrame);
+  rec.start(1000);
+  st.tick = setInterval(() => { recButton(); if (Date.now() - st.t0 >= REC_MAX_MS) recStop(); }, 250);
+  map.triggerRepaint(); recButton();
+  keepAwake();
+}
+function recStop() {
+  const st = recState; if (!st) return;
+  recState = null; st.t1 = Date.now();
+  map.off('render', recMapFrame); clearInterval(st.tick);
+  try { st.rec.stop(); } catch { recDone(st); }
+  recButton();
+}
+// Fill a box with a picture the way the page does: scaled to cover it, cropped evenly, mirrored for the selfie camera.
+function drawCover(ctx, src, sw, sh, dx, dy, dw, dh, mirror) {
+  const s = Math.max(dw / sw, dh / sh), cw = dw / s, ch = dh / s, sx = (sw - cw) / 2, sy = (sh - ch) / 2;
+  if (mirror) { ctx.save(); ctx.translate(dx + dw, dy); ctx.scale(-1, 1); ctx.drawImage(src, sx, sy, cw, ch, 0, 0, dw, dh); ctx.restore(); }
+  else ctx.drawImage(src, sx, sy, cw, ch, dx, dy, dw, dh);
+}
+function recBox(ctx, x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+// The camera half of one video frame, with a line that says when, how fast and where.
+function recCamFrame() {
+  const st = recState; if (!st) return;
+  const ctx = st.ctx, C = st.cam;
+  ctx.setTransform(st.u, 0, 0, st.u, 0, 0);   // from here on, draw in phone points
+  ctx.save(); ctx.beginPath(); ctx.rect(C.x, C.y, C.w, C.h); ctx.clip();
+  ctx.fillStyle = '#000'; ctx.fillRect(C.x, C.y, C.w, C.h);
+  if (camLive()) { try { drawCover(ctx, video, video.videoWidth, video.videoHeight, C.x, C.y, C.w, C.h, facing === 'user'); } catch {} }
+  else {
+    ctx.fillStyle = '#9aa3b2'; ctx.font = '600 15px system-ui, -apple-system, Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(camBusy ? 'Switching camera…' : 'Camera is off', C.x + C.w / 2, C.y + C.h / 2);
+  }
+  navDraw(ctx, C.x, C.y, C.w, C.h, 10);   // route band, turn chevrons and banner, the same as on screen
+  const lines = [new Date().toLocaleString()];
+  if (fix) lines.push((speed == null ? '' : Math.round(speed * 3.6) + ' km/h · ') + fix.lat.toFixed(5) + ', ' + fix.lng.toFixed(5));
+  ctx.font = '600 12px system-ui, -apple-system, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const tw = Math.max(...lines.map(t => ctx.measureText(t).width)), bh = lines.length * 17 + 8, by = C.y + C.h - 8 - bh;
+  ctx.fillStyle = 'rgba(10,12,16,.62)'; recBox(ctx, C.x + 8, by, tw + 16, bh, 7); ctx.fill();
+  ctx.fillStyle = '#fff'; lines.forEach((t, i) => ctx.fillText(t, C.x + 16, by + 4 + 8.5 + i * 17));
+  ctx.restore();
+}
+// The map half. Runs right after the map has drawn itself.
+function recMapFrame() {
+  const st = recState; if (!st) return;
+  const ctx = st.ctx, M = st.map, mc = map.getCanvas();
+  if (!mc.width || !mc.height) return;
+  ctx.setTransform(st.u, 0, 0, st.u, 0, 0);
+  ctx.save(); ctx.beginPath(); ctx.rect(M.x, M.y, M.w, M.h); ctx.clip();
+  try { drawCover(ctx, mc, mc.width, mc.height, M.x, M.y, M.w, M.h, false); } catch {}
+  // The map makers must be credited wherever their pictures are shown, the video included.
+  const credit = 'Imagery © Esri, Maxar · © OpenFreeMap © OpenStreetMap';
+  ctx.font = '500 9px system-ui, -apple-system, Segoe UI, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  const cw = ctx.measureText(credit).width + 8;
+  ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fillRect(M.x + M.w - cw, M.y + M.h - 14, cw, 14);
+  ctx.fillStyle = '#16181d'; ctx.fillText(credit, M.x + M.w - 4, M.y + M.h - 6.5);
+  ctx.restore();
+}
+function recDone(st) {
+  if (st.done) return; st.done = true;
+  try { st.stream.getTracks().forEach(t => t.stop()); } catch {}
+  st.canvas.remove();
+  const type = st.mime.split(';')[0], blob = new Blob(st.chunks, { type });
+  if (!blob.size) { alert('Nothing was recorded. Keep this page on screen while recording.'); return; }
+  const d = new Date(st.t0);
+  const name = `navcam-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.${type === 'video/mp4' ? 'mp4' : 'webm'}`;
+  recFile = { blob, name, type, url: URL.createObjectURL(blob), saved: false };
+  $('recInfo').textContent = fmtClock(Math.round(((st.t1 || Date.now()) - st.t0) / 1000)) + ' · ' + (blob.size / 1048576).toFixed(1) + ' MB';
+  $('recVideo').src = recFile.url;
+  $('recNote').textContent = '';
+  $('recSave').textContent = recIos() ? 'Save to phone' : 'Save again';
+  $('recModal').classList.remove('hidden');
+  recSave();
+}
+const recIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// iPhone: only the phone's own share sheet can put a video into Photos, so open it (choose "Save Video").
+// Android and computers: an ordinary download, which lands in the Downloads folder.
+async function recSave() {
+  const f = recFile; if (!f) return;
+  let file = null; try { file = new File([f.blob], f.name, { type: f.type }); } catch {}
+  if (recIos() && file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); f.saved = true; $('recNote').textContent = 'If you chose Save Video, it is now in Photos.'; }
+    catch { $('recNote').textContent = 'Tap "Save to phone", then choose Save Video. It goes into Photos.'; }
+    return;
+  }
+  const a = document.createElement('a'); a.href = f.url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+  f.saved = true;
+  $('recNote').textContent = 'Saved to the Downloads folder as ' + f.name;
+}
+function recForget() {
+  if (!recFile) return;
+  $('recVideo').pause(); $('recVideo').removeAttribute('src'); $('recVideo').load();
+  URL.revokeObjectURL(recFile.url); recFile = null;
+  $('recModal').classList.add('hidden');
+}
+$('recBtn').onclick = () => { recState ? recStop() : recStart(); };
+$('recSave').onclick = () => recSave();
+$('recClose').onclick = () => { if (recFile && !recFile.saved && !confirm('Close without saving the video? It will be lost.')) return; recForget(); };
+navInit();
+</script>
+</body>
+</html>
