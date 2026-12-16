@@ -15,13 +15,20 @@
   button { font: inherit; }
   .hidden { display: none !important; }
 
-  /* One page, two halves: camera and map. Top and bottom on an upright phone, side by side when turned. */
+  /* Normally the whole screen is the map. Turning the camera on carves a part out of it for the camera
+     picture: the top on an upright phone, the left side when the phone is turned. */
   #stage { position: fixed; inset: 0; display: flex; flex-direction: column; }
-  #camPane { position: relative; flex: 0 0 42%; background: #000; overflow: hidden; touch-action: none; border-bottom: 2px solid #000; }
-  #mapPane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }
+  #camPane { position: relative; display: none; flex: 0 0 42%; background: #000; overflow: hidden; touch-action: none; border-bottom: 2px solid #000; }
+  #stage.camOn #camPane { display: block; }
+  /* --safe: clear of the phone's notch when the map is at the top of the screen. --top: where the map's
+     buttons start; they move down when the guidance banner is shown above them. */
+  #mapPane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; --safe: 10px; --top: var(--safe); }
+  #stage:not(.camOn) #mapPane { --safe: max(10px, env(safe-area-inset-top)); }
+  #mapPane.banner { --top: calc(var(--safe) + 72px); }
   @media (orientation: landscape) {
     #stage { flex-direction: row; }
     #camPane { flex: 0 0 50%; border-bottom: 0; border-right: 2px solid #000; }
+    #mapPane { --safe: max(10px, env(safe-area-inset-top)); }
   }
   #cam { width: 100%; height: 100%; object-fit: cover; display: block; background: #000; }
   #cam.mirror { transform: scaleX(-1); }
@@ -31,26 +38,33 @@
   .ob { position: absolute; z-index: 5; height: 40px; padding: 0 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 12px; background: rgba(10,12,16,.66); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
   .ob:active { background: rgba(76,141,255,.6); }
 
-  #ar { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
+  #ar, #mapAr { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
+  #safeProbe { position: fixed; left: 0; top: 0; width: 0; height: env(safe-area-inset-top); pointer-events: none; }
   #camLabel { left: 10px; top: max(10px, env(safe-area-inset-top)); }
   #flipBtn { right: 10px; top: max(10px, env(safe-area-inset-top)); }
   #camMsg { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; text-align: center; padding: 20px; color: #fff; background: rgba(0,0,0,.75); }
   #camMsg p { margin: 0 0 12px; max-width: 320px; }
   #camMsg button { height: 42px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; }
 
-  #speed { left: 10px; top: 10px; display: grid; grid-template-columns: auto auto; column-gap: 6px; align-items: baseline; padding: 6px 12px; }
+  #speed { left: 10px; top: var(--top); display: grid; grid-template-columns: auto auto; column-gap: 6px; align-items: baseline; padding: 6px 12px; }
   #spdNum { font-size: 30px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
   #speed .unit { font-size: 12px; color: #d5dbe6; }
   #gpsNote { grid-column: 1 / -1; font-size: 11.5px; font-weight: 600; color: #d5dbe6; max-width: 190px; }
-  #modeBar { position: absolute; z-index: 5; right: 10px; top: 10px; display: flex; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255,255,255,.25); background: rgba(10,12,16,.66); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  #modeBar { position: absolute; z-index: 5; right: 10px; top: var(--top); display: flex; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255,255,255,.25); background: rgba(10,12,16,.66); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
   #modeBar button { height: 40px; padding: 0 11px; border: 0; background: none; color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
   #modeBar button.on { background: var(--accent); }
-  #destBtn { left: 10px; top: 84px; }
+  #destBtn { left: 10px; top: calc(var(--top) + 74px); }
   #destBtn.on { background: rgba(229,52,43,.82); border-color: transparent; }
-  #recentre { right: 10px; top: 60px; background: var(--accent); border-color: transparent; }
-  @media (orientation: landscape) and (max-height: 500px) { #speed, #modeBar { top: max(10px, env(safe-area-inset-top)); } #destBtn { top: calc(max(10px, env(safe-area-inset-top)) + 74px); } #recentre { top: calc(max(10px, env(safe-area-inset-top)) + 50px); } }
+  #camBtn { right: 10px; top: calc(var(--top) + 50px); }
+  #camBtn.on { background: var(--accent); border-color: transparent; }
+  /* My location: a round button with a dot, always at the lower right of the map, above the map credit.
+     It turns blue when the map has been moved away from you. */
+  #recentre { right: 10px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 38px); width: 50px; height: 50px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+  #recentre .dot { width: 18px; height: 18px; border-radius: 50%; background: #1f6feb; border: 3px solid #fff; box-shadow: 0 0 0 3px rgba(76,141,255,.45); }
+  #recentre.away { background: var(--accent); border-color: transparent; }
+  #recentre.away .dot { background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.4); }
 
-  #recBtn { position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: max(18px, env(safe-area-inset-bottom)); height: 58px; min-width: 58px; padding: 0 20px; border-radius: 29px; border: 3px solid #fff; background: var(--danger); color: #fff; font-size: 15px; font-weight: 800; cursor: pointer; box-shadow: 0 3px 14px rgba(0,0,0,.5); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #recBtn { position: fixed; z-index: 20; left: max(10px, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom)); height: 58px; min-width: 58px; padding: 0 20px; border-radius: 29px; border: 3px solid #fff; background: var(--danger); color: #fff; font-size: 15px; font-weight: 800; cursor: pointer; box-shadow: 0 3px 14px rgba(0,0,0,.5); white-space: nowrap; font-variant-numeric: tabular-nums; }
   #recBtn.on { background: #16181d; border-color: var(--danger); animation: recPulse 1.2s ease-in-out infinite; }
   @keyframes recPulse { 50% { box-shadow: 0 0 0 6px rgba(229,52,43,.45); } }
 
@@ -90,23 +104,26 @@
   </div>
   <div id="mapPane">
     <div id="map"></div>
+    <canvas id="mapAr"></canvas>
     <div id="speed" class="chip"><b id="spdNum">–</b><span class="unit">km/h</span><span id="gpsNote">Waiting to start</span></div>
     <div id="modeBar">
       <button type="button" data-mode="course">Direction up</button>
       <button type="button" data-mode="north">North up</button>
     </div>
     <button id="destBtn" class="ob hidden" type="button">🔍 Where to?</button>
-    <button id="recentre" class="ob hidden" type="button">◎ Back to me</button>
+    <button id="camBtn" class="ob hidden" type="button">📷 Camera</button>
+    <button id="recentre" class="ob hidden" type="button" aria-label="My location" title="My location"><span class="dot"></span></button>
   </div>
 </div>
 
+<div id="safeProbe"></div>
 <button id="recBtn" class="hidden" type="button">⏺ Record</button>
 
 <div id="startCover" class="cover">
   <div class="sheet">
     <h1>Nav Cam</h1>
-    <p>Your camera and a map that follows you, together on one screen. Tap <b>Where to?</b> for a route, and <b>Record</b> to film both into one video.</p>
-    <p>Your phone will ask to use the camera and your location. The video stays on this phone. Map pictures are downloaded, and when you ask for a route the place you type and your position go to free OpenStreetMap services to work it out.</p>
+    <p>A 3D map that follows you, on the whole screen. Tap <b>Where to?</b> for a route with turn arrows and your arrival time. <b>Camera</b> adds the view of the road ahead, and <b>Record</b> films what is on screen.</p>
+    <p>Your phone will ask for your location, and for the camera only if you turn it on. The video stays on this phone. Map pictures are downloaded, and when you ask for a route the place you type and your position go to free OpenStreetMap services to work it out.</p>
     <button id="startBtn" class="big" type="button">Start</button>
   </div>
 </div>
@@ -162,7 +179,7 @@ let mapReady = false;
 const map = new maplibregl.Map({
   container: 'map',
   attributionControl: { compact: true },
-  center: [101.6958, 3.1466], zoom: 15, pitch: 50, bearing: 0, maxPitch: 75,
+  center: [101.6958, 3.1466], zoom: 15, pitch: 60, bearing: 0, maxPitch: 75,
   style: {
     version: 8,
     sources: {
@@ -297,7 +314,7 @@ try { if (localStorage.getItem(MODE_KEY) === 'north') mode = 'north'; } catch {}
 
 function renderMode() {
   document.querySelectorAll('#modeBar [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  $('recentre').classList.toggle('hidden', follow);
+  $('recentre').classList.toggle('away', !follow);
 }
 function setFollow(on) {
   if (follow === on) return;
@@ -353,13 +370,14 @@ function followStep(ease) {
   const touch = e => { followTouches = e.touches.length; if (followTouches > 1) zoomTo = null; };
   ['touchstart', 'touchend', 'touchcancel'].forEach(t => box.addEventListener(t, touch, { capture: true, passive: true }));
 })();
-// Dragging the map away by hand means "let me look around": stop following (a two-finger pinch does not count).
+// Dragging the map away by hand means "let me look around" (My location brings it back): stop following (a two-finger pinch does not count).
 map.on('dragstart', e => {
   const oe = e.originalEvent; if (!follow || !oe) return;
   if (oe.touches && oe.touches.length > 1) return;
   setFollow(false);
 });
-$('recentre').onclick = () => setFollow(true);
+// My location: back to where you are, at the normal closeness, and keep following.
+$('recentre').onclick = () => { setFollow(true); zoomTo = 17.5; };
 $('modeBar').onclick = e => {
   const b = e.target.closest('[data-mode]'); if (!b) return;
   mode = b.dataset.mode;
@@ -389,13 +407,15 @@ function step(now) {
   }
   followStep(ease);
   navFrame(ease);
-  if (recState) recCamFrame();
+  // While recording: copy the camera picture every frame. With the camera off there is only the map, which
+  // is copied each time it redraws, so it is asked to redraw every frame.
+  if (recState) { if (recState.cam) recCamFrame(); else map.triggerRepaint(); }
 }
 requestAnimationFrame(step);
 
-// ---- camera: the back camera first (it looks at the road ahead); Flip switches to the selfie camera ----
+// ---- camera (optional): the back camera first (it looks at the road ahead); Flip switches to the selfie camera ----
 const video = $('cam');
-let camStream = null, facing = 'environment', camBusy = false;
+let camStream = null, facing = 'environment', camBusy = false, camOn = false;
 const camLive = () => !!(camStream && camStream.getVideoTracks().some(t => t.readyState === 'live') && video.videoWidth);
 function stopCam() {
   if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
@@ -415,6 +435,7 @@ async function startCam(want) {
     }
     stopCam();
     const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: want }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    if (!camOn) { s.getTracks().forEach(t => t.stop()); return; }   // turned off again while the phone was asking
     camStream = s; facing = want;
     // If the phone takes the camera away (a call, another app), say so instead of showing a frozen picture.
     s.getVideoTracks().forEach(t => t.addEventListener('ended', () => { if (camStream === s) camMsg('The camera stopped.'); }));
@@ -434,6 +455,16 @@ async function startCam(want) {
 }
 $('flipBtn').onclick = () => startCam(facing === 'user' ? 'environment' : 'user');
 $('camRetry').onclick = () => startCam(facing);
+// Off (the normal setting): the map has the whole screen. On: the camera picture takes a part of it.
+function setCam(on) {
+  camOn = on;
+  $('stage').classList.toggle('camOn', on);
+  $('camBtn').classList.toggle('on', on);
+  if (on) { startCam(facing); startOrient(); }
+  else { stopCam(); camMsg(''); $('flipBtn').classList.add('hidden'); }
+  map.resize();
+}
+$('camBtn').onclick = () => setCam(!camOn);
 
 // ---- keep the screen on, and pick things up again when the page comes back ----
 let wakeLock = null, started = false;
@@ -444,6 +475,7 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !started) return;
   keepAwake();
+  if (!camOn) return;
   if (!camStream || !camStream.getVideoTracks().some(t => t.readyState === 'live')) startCam(facing);
   else video.play().catch(() => {});
 });
@@ -453,15 +485,16 @@ $('startBtn').onclick = () => {
   $('startCover').classList.add('hidden');
   $('recBtn').classList.remove('hidden');
   $('destBtn').classList.remove('hidden');
+  $('camBtn').classList.remove('hidden');
+  $('recentre').classList.remove('hidden');
   map.resize();
   startGps();
-  startCam('environment');
   keepAwake();
   warmStart();
 };
 renderMode();
 
-// ---- record: camera and map into one video ----
+// ---- record: what is on screen (the map, and the camera when it is on) into one video ----
 // A web page on a phone cannot film the screen, so this builds the picture itself. A hidden canvas is laid
 // out like the page was when Record was pressed; the camera picture is copied onto its camera half every
 // frame, the map picture onto its map half each time the map redraws (the only moment a map picture can be
@@ -524,9 +557,9 @@ function recStart() {
   // in the same proportion. Sizes below are in "phone points" (the video is treated as 390 points across its
   // short side), and u turns points into video pixels, so the writing comes out the same size on any screen.
   const u = Math.min(canvas.width, canvas.height) / 390, UW = canvas.width / u, UH = canvas.height / u;
-  const f = upright ? C.height / S.height : C.width / S.width;
+  const f = !camOn ? 0 : upright ? C.height / S.height : C.width / S.width;   // camera off: the map fills the video
   const st = recState = { rec, canvas, ctx, stream, chunks: [], mime, t0: Date.now(), u,
-    cam: upright ? { x: 0, y: 0, w: UW, h: UH * f } : { x: 0, y: 0, w: UW * f, h: UH },
+    cam: !camOn ? null : upright ? { x: 0, y: 0, w: UW, h: UH * f } : { x: 0, y: 0, w: UW * f, h: UH },
     map: upright ? { x: 0, y: UH * f, w: UW, h: UH * (1 - f) } : { x: UW * f, y: 0, w: UW * (1 - f), h: UH } };
   rec.ondataavailable = e => { if (e.data && e.data.size) st.chunks.push(e.data); };
   rec.onstop = () => recDone(st);
@@ -552,9 +585,18 @@ function drawCover(ctx, src, sw, sh, dx, dy, dw, dh, mirror) {
 function recBox(ctx, x, y, w, h, r) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
-// The camera half of one video frame, with a line that says when, how fast and where.
+// A small line in the corner of the box B that says when, how fast and where.
+function recStamp(ctx, B) {
+  const lines = [new Date().toLocaleString()];
+  if (fix) lines.push((speed == null ? '' : Math.round(speed * 3.6) + ' km/h \u00b7 ') + fix.lat.toFixed(5) + ', ' + fix.lng.toFixed(5));
+  ctx.font = '600 12px system-ui, -apple-system, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const tw = Math.max(...lines.map(t => ctx.measureText(t).width)), bh = lines.length * 17 + 8, by = B.y + B.h - 8 - bh;
+  ctx.fillStyle = 'rgba(10,12,16,.62)'; recBox(ctx, B.x + 8, by, tw + 16, bh, 7); ctx.fill();
+  ctx.fillStyle = '#fff'; lines.forEach((t, i) => ctx.fillText(t, B.x + 16, by + 4 + 8.5 + i * 17));
+}
+// The camera part of one video frame.
 function recCamFrame() {
-  const st = recState; if (!st) return;
+  const st = recState; if (!st || !st.cam) return;
   const ctx = st.ctx, C = st.cam;
   ctx.setTransform(st.u, 0, 0, st.u, 0, 0);   // from here on, draw in phone points
   ctx.save(); ctx.beginPath(); ctx.rect(C.x, C.y, C.w, C.h); ctx.clip();
@@ -565,15 +607,10 @@ function recCamFrame() {
     ctx.fillText(camBusy ? 'Switching camera…' : 'Camera is off', C.x + C.w / 2, C.y + C.h / 2);
   }
   navDraw(ctx, C.x, C.y, C.w, C.h, 10);   // route band, turn chevrons and banner, the same as on screen
-  const lines = [new Date().toLocaleString()];
-  if (fix) lines.push((speed == null ? '' : Math.round(speed * 3.6) + ' km/h · ') + fix.lat.toFixed(5) + ', ' + fix.lng.toFixed(5));
-  ctx.font = '600 12px system-ui, -apple-system, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  const tw = Math.max(...lines.map(t => ctx.measureText(t).width)), bh = lines.length * 17 + 8, by = C.y + C.h - 8 - bh;
-  ctx.fillStyle = 'rgba(10,12,16,.62)'; recBox(ctx, C.x + 8, by, tw + 16, bh, 7); ctx.fill();
-  ctx.fillStyle = '#fff'; lines.forEach((t, i) => ctx.fillText(t, C.x + 16, by + 4 + 8.5 + i * 17));
+  recStamp(ctx, C);
   ctx.restore();
 }
-// The map half. Runs right after the map has drawn itself.
+// The map part. Runs right after the map has drawn itself.
 function recMapFrame() {
   const st = recState; if (!st) return;
   const ctx = st.ctx, M = st.map, mc = map.getCanvas();
@@ -581,6 +618,15 @@ function recMapFrame() {
   ctx.setTransform(st.u, 0, 0, st.u, 0, 0);
   ctx.save(); ctx.beginPath(); ctx.rect(M.x, M.y, M.w, M.h); ctx.clip();
   try { drawCover(ctx, mc, mc.width, mc.height, M.x, M.y, M.w, M.h, false); } catch {}
+  // The turn chevrons drawn over the map, placed and sized the way they are on screen.
+  const box = map.getContainer(), bw = box.clientWidth, bh = box.clientHeight;
+  if (bw && bh) {
+    const s = Math.max(M.w / mc.width, M.h / mc.height), k = s * mc.width / bw;
+    ctx.save(); ctx.translate(M.x + (M.w - mc.width * s) / 2, M.y + (M.h - mc.height * s) / 2); ctx.scale(k, k);
+    navDrawMapTurn(ctx, bw, bh); ctx.restore();
+  }
+  // With the camera off the map is the whole video, so the banner and the date line go here.
+  if (!st.cam) { if (nav) navDrawBanner(ctx, M.x, M.y, M.w, M.h, 10); recStamp(ctx, M); }
   // The map makers must be credited wherever their pictures are shown, the video included.
   const credit = 'Imagery © Esri, Maxar · © OpenFreeMap © OpenStreetMap';
   ctx.font = '500 9px system-ui, -apple-system, Segoe UI, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';

@@ -1,8 +1,11 @@
 'use strict';
 // Nav Cam: navigation. Type a destination, get a route, and be guided along it:
-//  - on the map: a blue band along the route and a white arrow across the next turn;
-//  - over the camera picture: the same blue band laid on the road ahead, a row of chevrons at the next
-//    turn, and a banner that says how far the turn is and which way.
+//  - on the map: a blue band along the route, and at the next turn a white arrow on the road and a row of
+//    chevrons standing over it;
+//  - a banner with the distance to the next turn, the instruction, the distance and time left and the time
+//    of arrival. It turns blue with running chevrons when the turn is coming up (the early reminder);
+//  - over the camera picture, when the camera is on: the same blue band laid on the road ahead and the
+//    chevrons along the outside of the turn.
 // It uses the page's own position, map and camera (index.html) and two free services built on OpenStreetMap:
 // Photon to find a place from the words typed, and the OpenStreetMap routing server to work out the route.
 const SEARCH_URL = 'https://photon.komoot.io/api/';
@@ -320,27 +323,66 @@ function navDrawRoad(ctx, x, y, w, h) {
     }
   }
 
-  // -- chevrons standing in a row through the next turn, pointing the way --
+  // -- chevrons standing in a row from the next turn along the road that leaves it (on its outer side),
+  //    pointing the way: large close by,
+  //    smaller and smaller into the distance --
   const m = navNextMan(along, 14);
-  if (m && m.side !== 'straight' && m.type !== 'arrive' && m.at - along < 170) {
-    const dir = m.side === 'left' ? -1 : 1, list = [], wave = (performance.now() / 140) % 8;
-    for (let k = 0; k < 7; k++) {
-      const d = m.at - along - 3 + k * 7; if (d < 9 || along + d > nav.total) continue;
-      const l = at(d), p = proj(l[0], -CAM_HEIGHT + 1.9, l[1]); if (!p) continue;
-      const lit = 1 - Math.min(1, Math.abs(((k - wave + 12) % 8) - 0.5) / 2.2);   // a light running along the row
-      list.push({ sx: p[0], sy: p[1], size: clamp(f * 2.6 / p[2], 15, h * 0.2), a: (0.45 + 0.55 * lit) * smooth((d - 9) / 8), z: p[2] });
+  if (m && m.side !== 'straight' && m.type !== 'arrive' && m.at - along < navRemindDist()) {
+    const dir = m.side === 'left' ? -1 : 1, list = [], wave = (performance.now() / 130) % 10;
+    for (let k = 0; k < 10; k++) {
+      const d = m.at - along - 5 + k * 8; if (d < 9 || along + d > nav.total) continue;
+      const l = at(d), l2 = at(d + 2);
+      let tx = l2[0] - l[0], tz = l2[1] - l[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+      // (tz, -tx) points to the right of the route; the chevrons stand 2.5 m to the other side of the turn
+      const p = proj(l[0] - dir * tz * 2.5, -CAM_HEIGHT + 2.1, l[1] + dir * tx * 2.5); if (!p) continue;
+      const size = Math.min(f * 3 / p[2], h * 0.3); if (size < 5) continue;   // too far to see yet
+      const lit = 1 - Math.min(1, Math.abs(((k - wave + 15) % 10) - 0.5) / 2.5);   // a light running along the row
+      list.push({ sx: p[0], sy: p[1], size, a: (0.5 + 0.5 * lit) * smooth((d - 9) / 8) * smooth((size - 5) / 5), z: p[2] });
     }
-    list.sort((a, b) => b.z - a.z).forEach(c => navChevron(ctx, c.sx, c.sy, c.size, dir, c.a));
+    list.sort((a, b) => b.z - a.z).forEach(c => navChevron(ctx, c.sx, c.sy, c.size, dir > 0 ? 0 : Math.PI, c.a));
   }
 }
-// One chevron: a thick arrow-head shape, white with a blue glow.
-function navChevron(ctx, sx, sy, s, dir, alpha) {
-  const P = [[-0.5, -0.5], [-0.06, -0.5], [0.5, 0], [-0.06, 0.5], [-0.5, 0.5], [0.06, 0]];
-  ctx.save(); ctx.globalAlpha = alpha; ctx.shadowColor = '#3aa0ff'; ctx.shadowBlur = Math.max(4, s * 0.35);
-  ctx.beginPath(); P.forEach((p, i) => { const px = sx + p[0] * s * dir, py = sy + p[1] * s; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
-  ctx.closePath(); ctx.fillStyle = '#eef6ff'; ctx.fill();
-  ctx.shadowBlur = 0; ctx.lineWidth = Math.max(1, s * 0.05); ctx.strokeStyle = 'rgba(58,160,255,.9)'; ctx.stroke();
+// How far before a turn the reminder starts: about 25 seconds of driving, never less than 250 m
+// (in town) and never more than 800 m (on a fast road).
+const navRemindDist = () => clamp((speed || 0) * 25, 250, 800);
+// One chevron: a thick ">" with round ends, white with a blue glow. ang turns it (0 points right).
+function navChevron(ctx, sx, sy, s, ang, alpha) {
+  if (!(s > 0) || !(alpha > 0.01)) return;
+  const tr = ctx.getTransform(), k = Math.hypot(tr.a, tr.b) || 1;   // glow sizes are counted in real pixels
+  ctx.save(); ctx.translate(sx, sy); ctx.rotate(ang); ctx.globalAlpha = Math.min(1, alpha); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const path = () => { ctx.beginPath(); ctx.moveTo(-0.26 * s, -0.46 * s); ctx.lineTo(0.26 * s, 0); ctx.lineTo(-0.26 * s, 0.46 * s); };
+  ctx.shadowColor = 'rgba(40,140,255,.95)'; ctx.shadowBlur = Math.max(4, s * 0.3) * k;
+  ctx.strokeStyle = 'rgba(70,160,255,.85)'; ctx.lineWidth = s * 0.3; path(); ctx.stroke();
+  ctx.shadowBlur = Math.max(2, s * 0.12) * k; ctx.strokeStyle = '#f4f9ff'; ctx.lineWidth = s * 0.17; path(); ctx.stroke();
   ctx.restore();
+}
+// The same row of chevrons over the map: standing over the road that leaves the next turn, each turned the
+// way the road runs on screen, larger where the map is nearer. Drawn in the map's own screen points
+// (w by h), on screen and into the recording.
+function navDrawMapTurn(ctx, w, h) {
+  if (!nav || nav.arrived || !nav.live || !mapReady) return;
+  const along = nav.live.along, m = navNextMan(along, 14);
+  if (!m || m.side === 'straight' || m.type === 'arrive' || m.at - along > navRemindDist()) return;
+  const at = (d, from) => { const p = navPointAt(d, from), s = map.project([p.lng, p.lat]); return { p, x: s.x, y: s.y }; };
+  // two metres to the right on the screen, to measure how many screen points one metre is at each spot
+  const b = rad(map.getBearing() + 90), de = 2 * Math.sin(b), dn = 2 * Math.cos(b), ky = 110540;
+  const list = [], wave = (performance.now() / 130) % 9, cap = Math.min(w, h) * 0.15;
+  let ang = null;
+  for (let k = 0; k < 9; k++) {
+    const d = m.at - along - 6 + k * 13; if (d < 6 || along + d > nav.total) continue;
+    const c = at(along + d, nav.live.seg);
+    if (!isFinite(c.x) || !isFinite(c.y) || c.x < -80 || c.x > w + 80 || c.y < -80 || c.y > h + 80) continue;
+    const q = map.project([c.p.lng + de / (111320 * Math.cos(rad(c.p.lat))), c.p.lat + dn / ky]), ppm = Math.hypot(q.x - c.x, q.y - c.y) / 2;
+    if (!isFinite(ppm) || ppm <= 0) continue;
+    const size = clamp(ppm * 13, 14, cap);
+    const lit = 1 - Math.min(1, Math.abs(((k - wave + 13.5) % 9) - 0.5) / 2.4);
+    // each chevron points the way the road runs on at its own spot
+    const c2 = at(Math.min(nav.total, along + d + 9), c.p.seg);
+    if (isFinite(c2.x) && isFinite(c2.y) && Math.hypot(c2.x - c.x, c2.y - c.y) > 0.5) ang = Math.atan2(c2.y - c.y, c2.x - c.x);
+    if (ang == null) continue;
+    list.push({ x: c.x, y: c.y - size * 0.7, size, ang, a: (0.55 + 0.45 * lit) * smooth((d - 6) / 10) });
+  }
+  list.sort((p, q) => p.y - q.y).forEach(c => navChevron(ctx, c.x, c.y, c.size, c.ang, c.a));
 }
 // The little arrow in the banner.
 function navIcon(ctx, cx, cy, m) {
@@ -355,43 +397,91 @@ function navIcon(ctx, cx, cy, m) {
   else { path([[-6 * s, 12], [-6 * s, -3], [5 * s, -3]]); head(9 * s, -3, s * Math.PI / 2); }
   ctx.restore();
 }
-function navDrawBanner(ctx, x, y, w, h, top) {
-  const m = nav.arrived ? { type: 'arrive', side: 'straight' } : navNextMan(nav.live ? nav.live.along : nav.along, 8);
-  if (!m) return;
-  const along = nav.live ? nav.live.along : nav.along;
-  const title = nav.arrived ? 'You have arrived' : fmtDist(Math.max(0, m.at - along));
-  const sub = nav.arrived ? nav.dest.name : navBusy ? 'Finding a new route…' : m.text;
-  const left = nav.arrived ? '' : fmtDist(nav.total - along) + ' · ' + fmtMins(nav.remainSec);
-  const bw = Math.min(w - 16, 380), bh = 56, bx = x + (w - bw) / 2, by = y + top, font = 'system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillStyle = 'rgba(10,12,16,.74)'; recBox(ctx, bx, by, bw, bh, 14); ctx.fill();
-  ctx.fillStyle = '#1f6feb'; recBox(ctx, bx + 6, by + 6, 44, bh - 12, 10); ctx.fill();
-  navIcon(ctx, bx + 28, by + bh / 2, m);
-  const fit = (t, max) => { if (ctx.measureText(t).width <= max) return t; while (t.length > 1 && ctx.measureText(t + '…').width > max) t = t.slice(0, -1); return t + '…'; };
-  ctx.textBaseline = 'middle'; ctx.textAlign = 'right'; ctx.fillStyle = '#c9d6ea'; ctx.font = '600 11.5px ' + font;
-  const lw = left ? ctx.measureText(left).width : 0;
-  if (left) ctx.fillText(left, bx + bw - 10, by + 19);
-  ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = '800 20px ' + font;
-  ctx.fillText(fit(title, bw - 70 - lw), bx + 58, by + 19);
-  ctx.font = '600 12.5px ' + font; ctx.fillStyle = '#e3ebf7';
-  ctx.fillText(fit(sub || '', bw - 68), bx + 58, by + 40);
+// The time on the clock when the drive should end. The route service's times assume a clear road.
+const etaFmt = (() => { try { return new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }); } catch { return null; } })();
+function fmtEta(sec) {
+  const d = new Date(Date.now() + sec * 1000);
+  return etaFmt ? etaFmt.format(d) : d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
 }
-// Runs every screen frame (from index.html): keeps the on-screen guidance over the camera up to date.
-let arW = 0, arH = 0, arDrawn = false;
+let navBanner = null;    // what the banner said the last time it was drawn (also read by the test)
+function navDrawBanner(ctx, x, y, w, h, top) {
+  const along = nav.live ? nav.live.along : nav.along;
+  const m = nav.arrived ? { type: 'arrive', side: 'straight' } : navNextMan(along, 8);
+  if (!m) { navBanner = null; return; }
+  const ahead = Math.max(0, m.at - along), now = performance.now();
+  // The reminder: from navRemindDist() before the turn the banner turns blue, flashes once, and (for a left
+  // or right turn) shows chevrons running the way to go.
+  const remind = !nav.arrived && ahead <= navRemindDist();
+  const arrows = remind && m.side !== 'straight' && m.type !== 'arrive';
+  if (remind && !m.remindAt) m.remindAt = now;
+  const title = nav.arrived ? 'You have arrived' : fmtDist(ahead);
+  const sub = nav.arrived ? nav.dest.name : navBusy ? 'Finding a new route\u2026' : m.text;
+  const eta = nav.arrived ? '' : fmtEta(nav.remainSec);
+  const left = nav.arrived ? '' : fmtDist(nav.total - along) + ' \u00b7 ' + fmtMins(nav.remainSec);
+  navBanner = { remind, arrows, title, sub, eta, left, ahead };
+  const bw = Math.min(w - 16, 380), bh = 64, bx = x + (w - bw) / 2, by = y + top, tile = arrows ? 64 : 48, font = 'system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.fillStyle = remind ? 'rgba(24,92,214,.94)' : 'rgba(10,12,16,.78)'; recBox(ctx, bx, by, bw, bh, 16); ctx.fill();
+  if (remind && now - m.remindAt < 2600) {
+    const t = (now - m.remindAt) / 2600;
+    ctx.save(); ctx.globalAlpha = (1 - t) * (0.55 + 0.45 * Math.cos(t * 24)); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+    recBox(ctx, bx + 1.5, by + 1.5, bw - 3, bh - 3, 15); ctx.stroke(); ctx.restore();
+  }
+  ctx.fillStyle = remind ? 'rgba(6,30,92,.9)' : '#1f6feb'; recBox(ctx, bx + 6, by + 6, tile, bh - 12, 11); ctx.fill();
+  if (arrows) {
+    const dir = m.side === 'left' ? -1 : 1, wave = (now / 170) % 4;
+    for (let i = 0; i < 3; i++) {
+      const lit = 1 - Math.min(1, Math.abs(((i - wave + 8) % 4) - 0.5) / 1.4);
+      navChevron(ctx, bx + 6 + tile / 2 + dir * (i - 1) * 16, by + bh / 2, 26, dir > 0 ? 0 : Math.PI, 0.4 + 0.6 * lit);
+    }
+  } else navIcon(ctx, bx + 6 + tile / 2, by + bh / 2, m);
+  const fit = (t, max) => { if (ctx.measureText(t).width <= max) return t; while (t.length > 1 && ctx.measureText(t + '\u2026').width > max) t = t.slice(0, -1); return t + '\u2026'; };
+  const tx = bx + tile + 16;
+  // on the right: the arrival time, and under it the distance and time left
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
+  let rw = 0;
+  if (eta) {
+    const t = 'Arrive ' + eta;
+    ctx.font = '700 13px ' + font; ctx.fillStyle = '#fff'; rw = ctx.measureText(t).width; ctx.fillText(t, bx + bw - 10, by + 16);
+    ctx.font = '600 11.5px ' + font; ctx.fillStyle = remind ? '#d6e6ff' : '#c9d6ea'; rw = Math.max(rw, ctx.measureText(left).width); ctx.fillText(left, bx + bw - 10, by + 32);
+  }
+  ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = '800 ' + (remind ? 24 : 21) + 'px ' + font;
+  ctx.fillText(fit(title, bx + bw - 16 - rw - tx), tx, by + 22);
+  ctx.font = '600 12.5px ' + font; ctx.fillStyle = '#e8effa';
+  ctx.fillText(fit(sub || '', bx + bw - 10 - tx), tx, by + 48);
+}
+// Runs every screen frame (from index.html): keeps the guidance drawn over the map, and over the camera
+// picture when the camera is on, up to date.
+let arDrawn = false, mapArDrawn = false;
 function navFrame(ease) {
   if (pitchRaw != null) camPitch += (pitchRaw - camPitch) * ease(250);
-  const cv = $('ar');
-  if (!nav) { if (arDrawn) { cv.getContext('2d').clearRect(0, 0, cv.width, cv.height); arDrawn = false; } return; }
+  const cv = $('ar'), mv = $('mapAr'), pane = $('mapPane');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const wipe = c => { const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); return x; };
+  // make the canvas match its box, clear it, and draw in screen points from here on
+  const fresh = (c, w, h) => { const W = Math.round(w * dpr), Hh = Math.round(h * dpr); if (c.width !== W || c.height !== Hh) { c.width = W; c.height = Hh; } const x = wipe(c); x.setTransform(c.width / w, 0, 0, c.height / h, 0, 0); return x; };
+  if (!nav) {
+    if (arDrawn) { wipe(cv); arDrawn = false; }
+    if (mapArDrawn) { wipe(mv); mapArDrawn = false; }
+    pane.classList.remove('banner'); navBanner = null;
+    return;
+  }
   nav.live = shown ? navLocate(shown, nav.seg, false) : null;
-  const box = $('camPane'), w = box.clientWidth, h = box.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+  // camera on: band, chevrons and the banner over the camera picture (the banner sits below the camera buttons)
+  const box = $('camPane'), cw = box.clientWidth, ch = box.clientHeight;
+  if (camOn && cw && ch) {
+    const btn = $('flipBtn'), top = btn.offsetHeight ? btn.offsetTop + btn.offsetHeight + 8 : 10;
+    navDraw(fresh(cv, cw, ch), 0, 0, cw, ch, top);
+    arDrawn = true;
+  } else if (arDrawn) { wipe(cv); arDrawn = false; }
+  // the map: chevrons at the next turn, and the banner when there is no camera picture to carry it
+  const w = pane.clientWidth, h = pane.clientHeight;
   if (!w || !h) return;
-  if (arW !== w * dpr || arH !== h * dpr) { arW = cv.width = Math.round(w * dpr); arH = cv.height = Math.round(h * dpr); }
-  const ctx = cv.getContext('2d');
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
-  ctx.setTransform(cv.width / w, 0, 0, cv.height / h, 0, 0);
-  // on screen the banner sits below the camera buttons
-  const btn = $('flipBtn'), top = btn.offsetHeight ? btn.offsetTop + btn.offsetHeight + 8 : 10;
-  navDraw(ctx, 0, 0, w, h, top);
-  arDrawn = true;
+  const ctx = fresh(mv, w, h), onMap = !(camOn && cw && ch);
+  navDrawMapTurn(ctx, w, h);
+  if (onMap) navDrawBanner(ctx, 0, 0, w, h, pane.getBoundingClientRect().top < 1 ? Math.max(10, $('safeProbe').offsetHeight) : 10);
+  // on a narrow screen the banner covers the map's own buttons, so they move down below it
+  pane.classList.toggle('banner', onMap && !!navBanner && w < 700);
+  mapArDrawn = true;
 }
 
 // ---- choosing the destination ----
@@ -449,7 +539,7 @@ async function destSearch(q) {
 }
 async function destPick(d) {
   if (!fix) { $('destNote').textContent = 'Still finding your location. Try again in a moment.'; return; }
-  startOrient();   // must be asked for right after the tap (iPhone)
+  if (camOn) startOrient();   // the tilt sensor is only for the camera picture; iPhone wants it asked right after a tap
   $('destNote').textContent = 'Working out the route…';
   try {
     if (!await navRoute(d, false)) throw new Error('busy');

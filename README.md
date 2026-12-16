@@ -1,20 +1,22 @@
 # Nav Cam (ellonavi)
 
-A phone web page that shows the camera and a map that follows you on one screen, guides you to a destination, and records both into one video.
+A phone web page with a 3D map that follows you on the whole screen, guides you to a destination, can show the camera beside the map, and records what is on screen into one video.
 
 **Live at https://ellonavi.evccmalaysia.com** (open it on the phone).
 
 ## What it does
 
-- **Map**: satellite picture, road names, 3D buildings, tilt and rotate. A blue arrow shows where you are, a thin blue line shows where you have been, and your speed is shown in km/h.
-- **Direction up / North up**: in Direction up the map turns so the road ahead is on top and you sit low on the map, like a navigation screen. Dragging the map lets you look around; **Back to me** returns.
+- **Map, full screen**: satellite picture, road names, 3D buildings, tilt and rotate. A blue arrow shows where you are, a thin blue line shows where you have been, and your speed is shown in km/h.
+- **Direction up / North up**: in Direction up the map turns so the road ahead is on top and you sit low on the map, like a navigation screen. Dragging the map lets you look around.
+- **My location** (the round dot button, lower right): brings the map back to where you are. It turns blue when the map has been moved away from you.
 - **Where to?**: type a place, street or address (or a position as two numbers) and pick from the list. Recent places are remembered on the phone.
 - **Guidance**:
-  - on the map, a bright blue band along the route and a white arrow across the next turn;
-  - over the camera picture, the same blue band laid on the road ahead, a row of chevrons at the next turn pointing the way, and a banner with the distance and the instruction;
+  - a banner at the top with the distance to the next turn, the instruction, the distance and time left, and the **time of arrival**;
+  - on the map, a see-through blue band along the route, a white arrow on the road at the next turn and a row of glowing chevrons standing over the road that leaves the turn;
+  - **early reminder**: about 25 seconds of driving before a turn (never less than 250 m, never more than 800 m) the banner turns blue, flashes once and shows chevrons running the way to go;
   - leaving the route works out a new one by itself; arriving says so.
-- **Camera**: starts with the back camera (the one that looks at the road). **Flip camera** switches to the selfie camera.
-- **Record**: films the camera half (with the guidance drawn on it) and the map half into one MP4, 720 x 1280, with the date, time, speed and position written on it. It stops by itself after 10 minutes. iPhone saves through the share sheet (Save Video); Android and computers download it.
+- **Camera** (optional, off to begin with): the Camera button carves out the top of the screen (the left side when the phone is turned) for the camera picture, with the blue band laid on the road ahead and the chevrons at the turn. It starts with the back camera (the one that looks at the road); **Flip camera** switches to the selfie camera. The phone is only asked for the camera when it is turned on.
+- **Record** (lower left): films what is on screen into one MP4, 720 x 1280: the map, and the camera part when the camera is on, with the guidance, the date, time, speed and position on it. It stops by itself after 10 minutes. iPhone saves through the share sheet (Save Video); Android and computers download it.
 
 ## What leaves the phone
 
@@ -65,5 +67,5 @@ That tests the copy running on the PC. To test the live site instead, set `NAVCA
 
 - Works only while the page is on screen. A browser stops the camera and recording when the phone is locked or another app is in front.
 - The band over the camera picture is placed from GPS and the phone's tilt sensor, assuming the phone looks straight ahead from a car dashboard. It is a guide, not an exact fit to the lane.
-- No spoken directions, no traffic information, and no sound in the recording.
+- No spoken directions, no traffic information, and no sound in the recording. The arrival time assumes a clear road.
 - Directions are a guide only: follow the road signs and the traffic.

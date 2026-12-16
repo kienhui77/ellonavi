@@ -23,6 +23,7 @@ const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', [
   '--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${PROFILE}`,
   '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
   '--autoplay-policy=no-user-gesture-required', ...(process.env.GPU ? ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : ['--disable-gpu']),
+  '--disable-quic',   // this PC's network sometimes drops the newer connection type and the map library then fails to load
   '--no-first-run', '--no-default-browser-check', '--window-size=390,844', 'about:blank',
 ], { stdio: 'ignore' });
 
@@ -46,7 +47,7 @@ try {
   const page = new CDP(list.find(t => t.type === 'page').webSocketDebuggerUrl); await page.ready;
   page.handlers.push(m => {
     if (m.method === 'Runtime.exceptionThrown') report.errors.push('exception: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
-    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') report.errors.push('console.error: ' + m.params.args.map(a => a.value ?? a.description).join(' '));
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') report.errors.push('console.error: ' + m.params.args.map(a => a.value ?? a.description).join(' ') + (f => f ? ' (from ' + f.url.split('/').pop() + ':' + f.lineNumber + ')' : '')(m.params.stackTrace && m.params.stackTrace.callFrames[0]));
     if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') report.errors.push('log: ' + m.params.entry.text + ' ' + (m.params.entry.url || ''));
   });
   await page.send('Runtime.enable'); await page.send('Log.enable'); await page.send('Page.enable');
@@ -98,22 +99,30 @@ try {
     return { camLive: camLive(), vw: video.videoWidth, vh: video.videoHeight, facing, camLabel: $('camLabel').textContent, camMsg: $('camMsgText').textContent,
       fix: fix && { lat: fix.lat, lng: fix.lng, acc: fix.acc }, speedKmh: $('spdNum').textContent, gpsNote: $('gpsNote').textContent, course, shownCourse,
       bearing: map.getBearing(), zoom: map.getZoom(), follow, mode, trail: trail.length, meY: pt ? pt.y / cont.clientHeight : null, meX: pt ? pt.x / cont.clientWidth : null,
-      gapM: shown && fix ? dist(shown, fix) : null, recentreHidden: $('recentre').classList.contains('hidden'),
+      gapM: shown && fix ? dist(shown, fix) : null, locAway: $('recentre').classList.contains('away'), locShown: !$('recentre').classList.contains('hidden'), camOn, camShown: getComputedStyle($('camPane')).display !== 'none',
       cam: (r => [r.left, r.top, r.width, r.height].map(Math.round))($('camPane').getBoundingClientRect()), mapBox: (r => [r.left, r.top, r.width, r.height].map(Math.round))($('mapPane').getBoundingClientRect()) }; })()`);
   let s = await state(); console.log('state A', JSON.stringify(s));
-  check('camera picture is live', s.camLive && s.vw > 0, { vw: s.vw, vh: s.vh, label: s.camLabel });
-  check('asked for the back camera first', s.facing === 'environment' && s.camLabel === 'Back camera');
+  check('starts as a full-screen map with the camera off', s.camOn === false && !s.camShown && s.mapBox.join() === '0,0,390,844', { camOn: s.camOn, map: s.mapBox });
+  check('the camera is not asked for until it is turned on', await ev('camStream === null'));
   check('position arrives and shows speed', s.fix && /^\d+$/.test(s.speedKmh) && Math.abs(Number(s.speedKmh) - 43) <= 6, { speed: s.speedKmh, note: s.gpsNote });
   check('direction worked out from movement (about 40°)', s.course != null && Math.abs(s.course - 40) < 8, s.course);
   check('map turned so travel direction is up', Math.abs(((s.bearing - 40 + 540) % 360) - 180) < 8, s.bearing);
   check('arrow sits low on the map, centred', s.meY > 0.62 && s.meY < 0.82 && Math.abs(s.meX - 0.5) < 0.06, { meX: s.meX, meY: s.meY });
   check('trail is being drawn', s.trail >= 4, s.trail);
-  check('upright phone: camera above map', s.cam[1] === 0 && s.mapBox[1] >= s.cam[3] - 2 && s.cam[2] === 390, { cam: s.cam, map: s.mapBox });
-  await shot('2-driving-portrait.jpg');
+  const loc = await ev(`(r => ({ right: Math.round(innerWidth - r.right), bottom: Math.round(innerHeight - r.bottom), w: Math.round(r.width), h: Math.round(r.height), text: $('recentre').getAttribute('aria-label'), dot: !!$('recentre').querySelector('.dot') }))($('recentre').getBoundingClientRect())`);
+  check('"My location" is a round dot button at the lower right of the map', s.locShown && loc.right <= 14 && loc.bottom > 30 && loc.bottom < 80 && loc.w === loc.h && loc.w <= 56 && loc.dot && /My location/.test(loc.text), loc);
+  const rb = await ev(`(r => ({ left: Math.round(r.left), bottom: Math.round(innerHeight - r.bottom), w: Math.round(r.width) }))($('recBtn').getBoundingClientRect())`);
+  check('Record button sits at the lower left', rb.left <= 14 && rb.bottom >= 10 && rb.bottom <= 40 && rb.w > 50 && rb.left + rb.w < 200, rb);
+  await shot('2-map-full-screen.jpg');
+  await click('#camBtn'); await sleep(2500);
+  s = await state();
+  check('Camera button turns the camera on, back camera first', s.camOn && s.camLive && s.vw > 0 && s.facing === 'environment' && s.camLabel === 'Back camera', { vw: s.vw, vh: s.vh, label: s.camLabel });
+  check('camera on: it takes the top part of the screen, map below', s.cam[1] === 0 && s.mapBox[1] >= s.cam[3] - 2 && s.cam[2] === 390 && s.cam[3] > 300 && s.cam[3] < 400, { cam: s.cam, map: s.mapBox });
+  await shot('2b-camera-on.jpg');
   check('map credit is folded away, clear of the Record button', await ev(`!document.querySelector('.maplibregl-ctrl-attrib').classList.contains('maplibregl-compact-show')`));
 
   // ---- record ----
-  check('warm-up recording has finished and cleaned up', await ev(`warm === null && document.querySelectorAll('canvas').length === 2`));
+  check('warm-up recording has finished and cleaned up', await ev(`warm === null && document.querySelectorAll('canvas').length === 3`));
   await click('#recBtn');
   await sleep(4500);
   const recBtnText = await ev('$("recBtn").textContent');
@@ -192,10 +201,10 @@ try {
   await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: mx + 96, y: my + 48, button: 'left', clickCount: 1 });
   await sleep(500);
   s = await state();
-  check('dragging the map stops following and shows "Back to me"', s.follow === false && s.recentreHidden === false);
+  check('dragging the map stops following and lights up "My location"', s.follow === false && s.locAway === true);
   await click('#recentre'); await sleep(1500);
   s = await state();
-  check('"Back to me" follows again', s.follow === true && s.recentreHidden && s.meY > 0.6 && s.meY < 0.84 && Math.abs(s.meX - 0.5) < 0.08, { meX: s.meX, meY: s.meY });
+  check('"My location" goes back to you and follows again', s.follow === true && !s.locAway && Math.abs(s.zoom - 17.5) < 0.4 && s.meY > 0.6 && s.meY < 0.84 && Math.abs(s.meX - 0.5) < 0.08, { meX: s.meX, meY: s.meY });
   await click('#modeBar [data-mode="north"]'); await sleep(2500);
   s = await state();
   check('North up: north on top, you in the middle', Math.abs(s.bearing) < 2 && Math.abs(s.meY - 0.5) < 0.08 && Math.abs(s.meX - 0.5) < 0.08, { bearing: s.bearing, meX: s.meX, meY: s.meY });
@@ -251,6 +260,57 @@ try {
   check('the recorded video shows the blue band over the camera half', g.band > 2500 && g.dur > 5, g);
   await click('#recClose'); await sleep(300);
 
+  // ---- camera off again: the full-screen map carries the banner, the arrival time and the chevrons ----
+  await click('#camBtn'); await sleep(1500);
+  s = await state();
+  const arOff = await ar();
+  check('Camera button turns the camera off again: full-screen map, camera released', !s.camOn && !s.camShown && s.mapBox.join() === '0,0,390,844' && await ev('camStream === null') && arOff.any === 0, { map: s.mapBox, left: arOff.any });
+  const mapAr = () => ev(`(() => { const c = $('mapAr'), k = c.width / $('mapPane').clientWidth, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, top = Math.round(90 * k); let blue = 0, dark = 0, low = 0, any = 0;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) { const i = (y * c.width + x) * 4; if (d[i + 3] < 40) continue; any++;
+      if (y < top) { if (d[i + 2] > 170 && d[i] < 90 && d[i + 3] > 200) blue++; else if (d[i] < 40 && d[i + 2] < 50 && d[i + 3] > 150) dark++; }
+      else if (d[i] > 215 && d[i + 1] > 225 && d[i + 2] > 235) low++; }
+    return { w: c.width, h: c.height, any, blue, dark, low, banner: navBanner, shifted: $('mapPane').classList.contains('banner'), speedTop: Math.round($('speed').getBoundingClientRect().top) }; })()`);
+  // drive on to the next left or right turn, noting from how far away the reminder is on
+  let early = 0, missed = null, far = null, near = null, turnAt = null;
+  for (let i = 0; i < 720; i++) {
+    await sleep(250);
+    const b = await ev(`(() => { const b = navBanner, m = nav && navNextMan(nav.live ? nav.live.along : nav.along, 8); return b && m ? { at: Math.round(m.at), ahead: Math.round(b.ahead), remind: b.remind, arrows: b.arrows, side: m.side, type: m.type, lim: Math.round(navRemindDist()), eta: b.eta, left: b.left, title: b.title } : null; })()`);
+    if (!b) continue;
+    if (!b.remind && b.ahead > b.lim + 20 && !far) far = { ...b, shot: await mapAr() };
+    if (b.remind !== (b.ahead <= b.lim) && Math.abs(b.ahead - b.lim) > 25) missed = b;
+    if (b.side === 'straight' || b.type === 'arrive') continue;
+    if (b.at !== turnAt) { turnAt = b.at; early = 0; }   // a new turn: start measuring again
+    if (b.remind && b.arrows) early = Math.max(early, b.ahead);
+    // stop at a turn that was far enough away to show the reminder coming on (or the best there is)
+    if (b.ahead < 110 && b.ahead > 45 && (early >= 200 || i > 560)) { near = b; break; }
+  }
+  console.log('reminder', JSON.stringify({ early, missed, far: far && { ahead: far.ahead, lim: far.lim, dark: far.shot.dark, blue: far.shot.blue }, near }));
+  const m1 = await mapAr(); console.log('over the map', JSON.stringify(m1));
+  await shot('9b-map-guidance.jpg');
+  check('the turn reminder starts early: blue banner with chevrons well before the turn', near && early >= 200 && !missed, { firstSeenMetresBefore: early, startsAt: near && near.lim, missed });
+  check('far from a turn the banner is plain (dark), near a turn it is blue', (!far || (far.shot.dark > 20000 && far.shot.blue < 3000)) && m1.blue > 20000, { far: far && { dark: far.shot.dark, blue: far.shot.blue }, nearBlue: m1.blue });
+  check('arrival time is shown with the distance and time left', near && /^\d{1,2}:\d{2}/.test(near.eta) && /(km|m) . \d+ (min|h)/.test(near.left), near && { arrive: near.eta, left: near.left });
+  check('camera off: the banner is over the map and the map buttons sit below it', m1.shifted && m1.speedTop >= 80, { shifted: m1.shifted, speedTop: m1.speedTop });
+  check('chevrons stand over the map at the next turn', m1.low > 400, { whitePixels: m1.low });
+  // record with the camera off: the video is the full-screen map with the banner
+  await click('#recBtn'); await sleep(5000);
+  await click('#recBtn'); await sleep(3000);
+  const g2 = await ev(`(async () => {
+    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = recFile.url;
+    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('video will not load')); });
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const x = c.getContext('2d', { willReadFrequently: true });
+    const grab = async at => { v.currentTime = at; await Promise.race([new Promise(r => { v.onseeked = r; }), new Promise(r => setTimeout(r, 4000))]); x.drawImage(v, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+    const a = await grab(1.2), img = c.toDataURL('image/jpeg', 0.8); let blue = 0, sum = 0, sq = 0, n = 0;
+    const topRows = Math.floor(c.height * 0.12);
+    for (let i = 0; i < topRows * c.width * 4; i += 4) if (a[i + 2] > 150 && a[i] < 80 && a[i + 1] < 140) blue++;
+    for (let i = Math.floor(c.height * 0.3) * c.width * 4; i < a.length; i += 64) { const l = (a[i] + a[i + 1] + a[i + 2]) / 3; sum += l; sq += l * l; n++; }
+    const b = await grab(3.6); let diff = 0, k = 0; for (let i = 0; i < a.length; i += 64) { diff += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); k += 3; }
+    return { w: c.width, h: c.height, dur: v.duration, blue, sd: Math.round(Math.sqrt(sq / n - (sum / n) ** 2)), change: Math.round(diff / k * 10) / 10, img }; })()`);
+  fs.writeFileSync(path.join(OUT, 'frame-map-only.jpg'), Buffer.from(g2.img.split(',')[1], 'base64')); delete g2.img;
+  console.log('map-only recording', JSON.stringify(g2));
+  check('recording with the camera off films the full-screen map with the banner', g2.w === 720 && g2.h === 1280 && g2.dur > 3.5 && g2.blue > 30000 && g2.sd > 8 && g2.change > 2, g2);
+  await click('#recClose'); await sleep(300);
+
   // leave the route: a new one must be worked out by itself
   const before = await ev('({ n: navRequests, at: nav.reqAt })');
   drive.side = 160; let again = null;
@@ -259,18 +319,18 @@ try {
 
   // arrive: park beside the destination
   drive.mode = 'hold'; const end = await ev('nav.pts[nav.pts.length - 1]'); lat = end.lat; lng = end.lng; await setGeo(); await sleep(2500);
-  a1 = await ar();
-  check('reaching the destination says so', await ev('nav && nav.arrived') === true && a1.white > 300, a1);
+  let m2 = await mapAr();
+  check('reaching the destination says so', await ev('nav && nav.arrived') === true && m2.banner && m2.banner.title === 'You have arrived' && m2.dark > 20000, { title: m2.banner && m2.banner.title, dark: m2.dark });
   await shot('11-arrived.jpg');
   await click('#destBtn'); await sleep(600);
-  a1 = await ar();
-  check('End route clears the band, the arrow and the banner', await ev(`nav === null && map.getSource('route').serialize().data.features.length === 0 && $('destBtn').textContent === '🔍 Where to?'`) && a1.any === 0, a1);
+  a1 = await ar(); m2 = await mapAr(); a1.any += m2.any;
+  check('End route clears the band, the arrow and the banner', !m2.shifted && await ev(`nav === null && map.getSource('route').serialize().data.features.length === 0 && $('destBtn').textContent === '🔍 Where to?'`) && a1.any === 0, a1);
   await click('#destBtn'); await sleep(500);
   check('the place is remembered under Recent places', /Recent/.test(await ev(`$('destNote').textContent`)) && await ev(`document.querySelectorAll('#destList .dest').length`) === 1);
   await click('#destCancel');
 
   // Camera refused: the page must say so plainly, not show a black box.
-  await ev(`navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); startCam('environment').then(() => $('camMsgText').textContent)`).then(t => check('a blocked camera is explained on screen', /blocked/.test(t), t));
+  await ev(`navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); 0`); await click('#camBtn'); await sleep(800); await ev(`$('camMsgText').textContent`).then(t => check('a blocked camera is explained on screen', /blocked/.test(t), t));
   await shot('7-camera-blocked.jpg');
 
   // On the live site the host's network first answers a hidden browser with its own automatic browser check
