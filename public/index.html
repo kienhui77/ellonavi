@@ -24,7 +24,7 @@
      buttons start; they move down when the guidance banner is shown above them. */
   #mapPane { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; --safe: 10px; --top: var(--safe); }
   #stage:not(.camOn) #mapPane { --safe: max(10px, env(safe-area-inset-top)); }
-  #mapPane.banner { --top: calc(var(--safe) + 72px); }
+  #mapPane.banner { --top: calc(var(--safe) + var(--bh, 72px)); }
   @media (orientation: landscape) {
     #stage { flex-direction: row; }
     #camPane { flex: 0 0 50%; border-bottom: 0; border-right: 2px solid #000; }
@@ -94,7 +94,13 @@
   .dest b { display: block; font-size: 15px; }
   .dest span { display: block; color: var(--muted); font-size: 12.5px; }
   .fine { font-size: 12px; }
-  #recNote { min-height: 20px; color: var(--text); font-size: 13.5px; }
+  /* The short notice after a recording: it sits above the Record button, covers nothing and asks nothing. */
+  #recToast { position: fixed; z-index: 60; left: 50%; transform: translateX(-50%); bottom: calc(max(18px, env(safe-area-inset-bottom)) + 62px);
+    width: max-content; max-width: min(92vw, 460px); display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 14px;
+    background: rgba(16,20,28,.95); border: 1px solid rgba(255,255,255,.16); box-shadow: 0 6px 24px rgba(0,0,0,.5); color: #fff; font-size: 14px; line-height: 1.35; }
+  #recNote { margin: 0; }
+  #recSave { flex: none; border: 0; border-radius: 10px; padding: 8px 10px; background: #2f7bf6; color: #fff; font: inherit; font-weight: 600; }
+  #recClose { flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(255,255,255,.14); color: #fff; font-size: 16px; line-height: 1; }
   .maplibregl-ctrl-attrib { font-size: 10px; }
 </style>
 </head>
@@ -151,15 +157,10 @@
   </div>
 </div>
 
-<div id="recModal" class="cover hidden">
-  <div class="sheet">
-    <h2>Your recording</h2>
-    <video id="recVideo" controls playsinline></video>
-    <p id="recInfo"></p>
-    <p id="recNote"></p>
-    <button id="recSave" class="big" type="button">Save to phone</button>
-    <button id="recClose" class="plain" type="button">Close</button>
-  </div>
+<div id="recToast" class="hidden" role="status">
+  <p id="recNote"></p>
+  <button id="recSave" class="hidden" type="button">Save to Photos</button>
+  <button id="recClose" type="button" aria-label="Close">✕</button>
 </div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -226,7 +227,6 @@ function arrowImage() {
   return x.getImageData(0, 0, s, s);
 }
 map.on('load', () => {
-  map.addImage('me-arrow', arrowImage(), { pixelRatio: 2 });
   // Where you have been (a blue line on the ground) and where you are (a dot, or an arrow once you are moving).
   map.addSource('trail', { type: 'geojson', data: emptyFC() });
   map.addLayer({ id: 'trail-line', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -237,11 +237,9 @@ map.on('load', () => {
   map.addLayer({ id: 'me-acc', type: 'circle', source: 'me',
     paint: { 'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 0, accPx, 22, ['*', accPx, 4194304]],
       'circle-color': '#4c8dff', 'circle-opacity': 0.18, 'circle-pitch-alignment': 'map' } });
-  map.addLayer({ id: 'me-dot', type: 'circle', source: 'me', filter: ['!', ['has', 'course']],
-    paint: { 'circle-radius': 9, 'circle-color': '#1f6feb', 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
-  map.addLayer({ id: 'me-arrow', type: 'symbol', source: 'me', filter: ['has', 'course'],
-    layout: { 'icon-image': 'me-arrow', 'icon-rotate': ['get', 'course'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map',
-      'icon-allow-overlap': true, 'icon-ignore-placement': true } });
+  // Where you are: a small blue dot.
+  map.addLayer({ id: 'me-dot', type: 'circle', source: 'me',
+    paint: { 'circle-radius': 6, 'circle-color': '#1f6feb', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
   // Fold the map credit down to its small "i" button (tap it to read), so the Record button does not cover it.
   navMapInit();
   const credit = document.querySelector('.maplibregl-ctrl-attrib');
@@ -680,37 +678,58 @@ function recDone(st) {
   if (!blob.size) { alert('Nothing was recorded. Keep this page on screen while recording.'); return; }
   const d = new Date(st.t0);
   const name = `navcam-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.${type === 'video/mp4' ? 'mp4' : 'webm'}`;
-  recFile = { blob, name, type, url: URL.createObjectURL(blob), saved: false };
-  $('recInfo').textContent = fmtClock(Math.round(((st.t1 || Date.now()) - st.t0) / 1000)) + ' · ' + (blob.size / 1048576).toFixed(1) + ' MB';
-  $('recVideo').src = recFile.url;
-  $('recNote').textContent = '';
-  $('recSave').textContent = recIos() ? 'Save to phone' : 'Save again';
-  $('recModal').classList.remove('hidden');
+  recFile = { blob, name, type, url: URL.createObjectURL(blob), saved: false,
+    info: fmtClock(Math.round(((st.t1 || Date.now()) - st.t0) / 1000)) + ' · ' + (blob.size / 1048576).toFixed(1) + ' MB' };
   recSave();
 }
 const recIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-// iPhone: only the phone's own share sheet can put a video into Photos, so open it (choose "Save Video").
-// Android and computers: an ordinary download, which lands in the Downloads folder.
-async function recSave() {
-  const f = recFile; if (!f) return;
-  let file = null; try { file = new File([f.blob], f.name, { type: f.type }); } catch {}
-  if (recIos() && file && navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); f.saved = true; $('recNote').textContent = 'If you chose Save Video, it is now in Photos.'; }
-    catch { $('recNote').textContent = 'Tap "Save to phone", then choose Save Video. It goes into Photos.'; }
-    return;
-  }
+// On an iPhone only Safari itself can download a file made on the page; other iPhone browsers get the share sheet.
+const recIosSafari = () => recIos() && /Safari\//.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(navigator.userAgent);
+let recToastTimer = 0;
+function recToast(text, photos, stay) {
+  $('recNote').textContent = text;
+  $('recSave').classList.toggle('hidden', !photos);
+  $('recToast').classList.remove('hidden');
+  clearTimeout(recToastTimer);
+  if (!stay) recToastTimer = setTimeout(() => $('recToast').classList.add('hidden'), 7000);
+}
+function recDownload(f) {
   const a = document.createElement('a'); a.href = f.url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
   f.saved = true;
-  $('recNote').textContent = 'Saved to the Downloads folder as ' + f.name;
+}
+async function recShare(f) {
+  let file = null; try { file = new File([f.blob], f.name, { type: f.type }); } catch {}
+  if (!(file && navigator.canShare && navigator.canShare({ files: [file] }))) return false;
+  try { await navigator.share({ files: [file] }); f.saved = true; return true; } catch { return false; }
+}
+// The moment a recording ends it is saved by itself: no screen to answer, only a short notice.
+//  - Android and computers: an ordinary download into the Downloads folder; the notice goes away by itself.
+//  - iPhone, Safari: the same download (the phone itself may ask once to allow it); it lands in Files > Downloads.
+//    A page cannot put a video into Photos by itself, so the notice keeps a "Save to Photos" button for that.
+//  - iPhone, other browsers: they cannot download a file made on the page, so the share sheet opens (Save Video).
+async function recSave() {
+  const f = recFile; if (!f) return;
+  if (!recIos()) {
+    recDownload(f);
+    recToast('✓ Video saved to Downloads · ' + f.info, false, false);
+    setTimeout(() => { if (recFile === f) recForget(); }, 180000);
+    return;
+  }
+  if (recIosSafari()) {
+    recDownload(f);
+    recToast('✓ Video saved to Files, in Downloads · ' + f.info + '. If the phone asks, tap Download.', true, true);
+    return;
+  }
+  recToast('Video ready · ' + f.info + '. Choose Save Video to keep it in Photos.', true, true);
+  await recShare(f);
 }
 function recForget() {
+  clearTimeout(recToastTimer); $('recToast').classList.add('hidden');
   if (!recFile) return;
-  $('recVideo').pause(); $('recVideo').removeAttribute('src'); $('recVideo').load();
   URL.revokeObjectURL(recFile.url); recFile = null;
-  $('recModal').classList.add('hidden');
 }
 $('recBtn').onclick = () => { recState ? recStop() : recStart(); };
-$('recSave').onclick = () => recSave();
+$('recSave').onclick = async () => { const f = recFile; if (f && await recShare(f)) $('recNote').textContent = 'If you chose Save Video, it is now in Photos.'; };
 $('recClose').onclick = () => { if (recFile && !recFile.saved && !confirm('Close without saving the video? It will be lost.')) return; recForget(); };
 navInit();
 </script>

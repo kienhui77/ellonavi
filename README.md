@@ -6,7 +6,7 @@ A phone web page with a 3D map that follows you on the whole screen, guides you 
 
 ## What it does
 
-- **Map, full screen**: satellite picture, road names, 3D buildings, tilt and rotate. A blue arrow shows where you are, a thin blue line shows where you have been, and your speed is shown in km/h.
+- **Map, full screen**: satellite picture, road names, 3D buildings, tilt and rotate. A small blue dot shows where you are, a thin blue line shows where you have been, and your speed is shown in km/h.
 - **Direction up / North up**: in Direction up the map turns so the road ahead is on top and you sit low on the map, like a navigation screen. Dragging the map lets you look around.
 - **View** (top left, beside Where to?): each tap changes how steeply the 3D map is seen: 3D, 3D far (low, looking further ahead), Flat (straight down) and 3D near. The choice is remembered. Two fingers dragged up or down on the map still tilt it freely.
 - **My location** (the small round dot in the lower right corner): brings the map back to where you are. It glows blue while the map is following you and goes grey when the map has been moved away.
@@ -14,10 +14,11 @@ A phone web page with a 3D map that follows you on the whole screen, guides you 
 - **Guidance**:
   - a banner at the top with the distance to the next turn, the instruction, the distance and time left, and the **time of arrival**;
   - on the map, a see-through blue band along the route, a white arrow on the road at the next turn and a row of glowing chevrons standing over the road that leaves the turn;
+  - **big turn arrows**: during the reminder a wide strip of large chevrons runs under the banner, in the upper part of the screen, streaming the way to turn;
   - **early reminder**: about 25 seconds of driving before a turn (never less than 250 m, never more than 800 m) the banner turns blue, flashes once and shows chevrons running the way to go;
   - leaving the route works out a new one by itself; arriving says so.
-- **Camera** (optional, off to begin with): the Camera button carves out the top of the screen (the left side when the phone is turned) for the camera picture, with the blue band laid on the road ahead and the chevrons at the turn. It starts with the back camera (the one that looks at the road); **Flip camera** switches to the selfie camera. The phone is only asked for the camera when it is turned on.
-- **Record** (lower left): films what is on screen into one MP4, 720 x 1280: the map, and the camera part when the camera is on, with the guidance, the date, time, speed and position on it. It stops by itself after 10 minutes. iPhone saves through the share sheet (Save Video); Android and computers download it.
+- **Camera** (optional, off to begin with): the Camera button carves out the top of the screen (the left side when the phone is turned) for the camera picture, with the blue band laid on the road ahead and the chevrons at the turn. The band starts under the car and runs parallel to the road, in the car's own lane. If it sits off to one side or too high because of how the phone is held, **drag the camera picture** to line it up (remembered; a double tap puts it back). It starts with the back camera (the one that looks at the road); **Flip camera** switches to the selfie camera. The phone is only asked for the camera when it is turned on.
+- **Record** (lower left): films what is on screen into one MP4, 720 x 1280: the map, and the camera part when the camera is on, with the guidance, the date, time, speed and position on it. It stops by itself after 10 minutes. When it stops the video is saved by itself and a short notice says so; nothing has to be answered. Android and computers: into the Downloads folder. iPhone with Safari: into Files, in Downloads (the phone itself may ask to allow the download), and the notice has a **Save to Photos** button, because a web page cannot put a video into Photos on its own. Other iPhone browsers open the share sheet (Save Video).
 
 ## What leaves the phone
 

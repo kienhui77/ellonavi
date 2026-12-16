@@ -238,7 +238,30 @@ function startOrient() {
 }
 const CAM_HEIGHT = 1.25;     // metres above the road: a phone on a car dashboard
 const CAM_FOCAL = 0.78;      // focal length as a share of the picture's long side (a phone's main camera, video mode)
-const BAND_HALF = 0.95;      // half the width of the blue band, in metres
+const BAND_HALF = 1.3;       // half the width of the blue band, in metres (a little narrower than a lane)
+
+// Lining the band up by hand: dragging the camera picture moves the band sideways and up or down, to
+// allow for how the phone sits in its holder. Remembered on the phone; a double tap puts it back.
+const TRIM_KEY = 'navcam-trim';
+let navTrim = { yaw: 0, pitch: 0, set: false };
+try { const t = JSON.parse(localStorage.getItem(TRIM_KEY) || 'null'); if (t && isFinite(t.yaw) && isFinite(t.pitch)) navTrim = { yaw: clamp(t.yaw, -0.35, 0.35), pitch: clamp(t.pitch, -0.25, 0.25), set: true }; } catch {}
+const camF = (w, h) => { const vw = video.videoWidth, vh = video.videoHeight; return vw && vh ? CAM_FOCAL * Math.max(vw, vh) * Math.max(w / vw, h / vh) : 0; };
+function navTrimReset() { navTrim = { yaw: 0, pitch: 0, set: false }; try { localStorage.removeItem(TRIM_KEY); } catch {} }
+function navTrimInit() {
+  const el = $('camPane'); let g = null;
+  el.addEventListener('pointerdown', e => { if (!nav || !camOn || (e.target.closest && e.target.closest('button'))) return; g = { x: e.clientX, y: e.clientY, yaw: navTrim.yaw, pitch: navTrim.pitch, moved: false }; });
+  el.addEventListener('pointermove', e => {
+    if (!g) return;
+    const dx = e.clientX - g.x, dy = e.clientY - g.y, f = camF(el.clientWidth, el.clientHeight);
+    if ((!g.moved && Math.hypot(dx, dy) < 10) || !f) return;
+    g.moved = true;
+    navTrim = { yaw: clamp(g.yaw - dx / f, -0.35, 0.35), pitch: clamp(g.pitch + dy / f, -0.25, 0.25), set: true };
+  });
+  const end = () => { if (g && g.moved) { try { localStorage.setItem(TRIM_KEY, JSON.stringify({ yaw: navTrim.yaw, pitch: navTrim.pitch })); } catch {} } g = null; };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  el.addEventListener('dblclick', e => { if (!(e.target.closest && e.target.closest('button'))) navTrimReset(); });
+}
+let bandSince = 0;           // when the band was first drawn on screen (for the "drag to line up" hint)
 
 // Draws the guidance into the box x, y, w, h. The same drawing is used for the screen and for the recording.
 function navDraw(ctx, x, y, w, h, top) {
@@ -249,18 +272,34 @@ function navDraw(ctx, x, y, w, h, top) {
   ctx.restore();
 }
 function navDrawRoad(ctx, x, y, w, h) {
-  const vw = video.videoWidth, vh = video.videoHeight;
-  const f = CAM_FOCAL * Math.max(vw, vh) * Math.max(w / vw, h / vh), cx = x + w / 2, cy = y + h / 2;
-  const sinP = Math.sin(camPitch), cosP = Math.cos(camPitch);
+  const f = camF(w, h), cx = x + w / 2, cy = y + h / 2;
+  if (!f) return;
+  const pitch = camPitch + navTrim.pitch, sinP = Math.sin(pitch), cosP = Math.cos(pitch);
   // a spot X metres to the right, Y metres above the camera and Z metres ahead -> where it is in the picture
   const proj = (X, Y, Z) => { const zc = Z * cosP + Y * sinP; if (zc < 1) return null; return [cx + f * X / zc, cy - f * (Y * cosP - Z * sinP) / zc, zc]; };
-  const th = rad(shownCourse), sinT = Math.sin(th), cosT = Math.cos(th), kx = 111320 * Math.cos(rad(shown.lat)), ky = 110540;
-  const local = p => { const e = (p.lng - shown.lng) * kx, n = (p.lat - shown.lat) * ky; return [e * cosT - n * sinT, e * sinT + n * cosT]; };
   const live = nav.live, along = live.along;
-  // The route runs down the middle of the road and the position is never exact, so close to the car the
-  // band is pulled under the car and it joins the true route line further ahead.
-  const x0 = live.qx * cosT - live.qy * sinT;
-  const at = d => { const p = navPointAt(along + d, live.seg), l = local(p); l[0] -= x0 * (1 - smooth(d / 50)); return l; };
+  const kx = 111320 * Math.cos(rad(shown.lat)), ky = 110540;
+  // Which way the camera looks. The phone's own direction of travel wobbles by a few degrees, which 60 m
+  // ahead is a whole lane, so while the car drives along the route the direction of the road itself is
+  // used; in a turn, where the two differ, it goes back to the direction of travel.
+  let heading = shownCourse;
+  if (nav.total - along > 8) {
+    const a = navPointAt(along, live.seg), b = navPointAt(along + 6, a.seg);
+    const road = Math.atan2((b.lng - a.lng) * kx, (b.lat - a.lat) * ky) * 180 / Math.PI, diff = ((road - shownCourse + 540) % 360) - 180;
+    heading = shownCourse + diff * (1 - smooth((Math.abs(diff) - 12) / 14));
+  }
+  const th = rad(heading) + navTrim.yaw, sinT = Math.sin(th), cosT = Math.cos(th);
+  const local = p => { const e = (p.lng - shown.lng) * kx, n = (p.lat - shown.lat) * ky; return [e * cosT - n * sinT, e * sinT + n * cosT]; };
+  // The route runs down the middle of the road and the position is never exact, so the band is the route
+  // moved sideways until it passes under the car: it stays in the car's own lane, parallel to the road,
+  // all the way to the turn.
+  const x0 = clamp(live.qx * cosT - live.qy * sinT, -9, 9);
+  const at = d => {
+    const p = navPointAt(along + d, live.seg), l = local(p), l2 = local(navPointAt(along + d + 2, p.seg));
+    let tx = l2[0] - l[0], tz = l2[1] - l[1]; const tl = Math.hypot(tx, tz);
+    if (tl > 0.05) { l[0] -= tz / tl * x0; l[1] += tx / tl * x0; } else l[0] -= x0;
+    return l;
+  };
 
   // -- the blue band: see-through, soft at the edges, from under the car to just past the next turn,
   //    where it ends in a glowing ring on the road --
@@ -334,10 +373,10 @@ function navDrawRoad(ctx, x, y, w, h) {
       const l = at(d), l2 = at(d + 2);
       let tx = l2[0] - l[0], tz = l2[1] - l[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
       // (tz, -tx) points to the right of the route; the chevrons stand 2.5 m to the other side of the turn
-      const p = proj(l[0] - dir * tz * 2.5, -CAM_HEIGHT + 2.1, l[1] + dir * tx * 2.5); if (!p) continue;
-      const size = Math.min(f * 3 / p[2], h * 0.3); if (size < 5) continue;   // too far to see yet
+      const p = proj(l[0] - dir * tz * 2.5, -CAM_HEIGHT + 2.7, l[1] + dir * tx * 2.5); if (!p) continue;
+      const size = Math.min(f * 4.4 / p[2], h * 0.36); if (size < 5) continue;   // too far to see yet
       const lit = 1 - Math.min(1, Math.abs(((k - wave + 15) % 10) - 0.5) / 2.5);   // a light running along the row
-      list.push({ sx: p[0], sy: p[1], size, a: (0.5 + 0.5 * lit) * smooth((d - 9) / 8) * smooth((size - 5) / 5), z: p[2] });
+      list.push({ sx: p[0], sy: p[1], size: size * (1 + 0.22 * lit), a: (0.3 + 0.7 * lit) * smooth((d - 9) / 8) * smooth((size - 5) / 5), z: p[2] });
     }
     list.sort((a, b) => b.z - a.z).forEach(c => navChevron(ctx, c.sx, c.sy, c.size, dir > 0 ? 0 : Math.PI, c.a));
   }
@@ -366,7 +405,7 @@ function navDrawMapTurn(ctx, w, h) {
   const at = (d, from) => { const p = navPointAt(d, from), s = map.project([p.lng, p.lat]); return { p, x: s.x, y: s.y }; };
   // two metres to the right on the screen, to measure how many screen points one metre is at each spot
   const b = rad(map.getBearing() + 90), de = 2 * Math.sin(b), dn = 2 * Math.cos(b), ky = 110540;
-  const list = [], wave = (performance.now() / 130) % 9, cap = Math.min(w, h) * 0.15;
+  const list = [], wave = (performance.now() / 110) % 9, cap = Math.min(w, h) * 0.2;
   let ang = null;
   for (let k = 0; k < 9; k++) {
     const d = m.at - along - 6 + k * 13; if (d < 6 || along + d > nav.total) continue;
@@ -374,19 +413,19 @@ function navDrawMapTurn(ctx, w, h) {
     if (!isFinite(c.x) || !isFinite(c.y) || c.x < -80 || c.x > w + 80 || c.y < -80 || c.y > h + 80) continue;
     const q = map.project([c.p.lng + de / (111320 * Math.cos(rad(c.p.lat))), c.p.lat + dn / ky]), ppm = Math.hypot(q.x - c.x, q.y - c.y) / 2;
     if (!isFinite(ppm) || ppm <= 0) continue;
-    const size = clamp(ppm * 13, 14, cap);
+    const size = clamp(ppm * 18, 20, cap);
     const lit = 1 - Math.min(1, Math.abs(((k - wave + 13.5) % 9) - 0.5) / 2.4);
     // each chevron points the way the road runs on at its own spot
     const c2 = at(Math.min(nav.total, along + d + 9), c.p.seg);
     if (isFinite(c2.x) && isFinite(c2.y) && Math.hypot(c2.x - c.x, c2.y - c.y) > 0.5) ang = Math.atan2(c2.y - c.y, c2.x - c.x);
     if (ang == null) continue;
-    list.push({ x: c.x, y: c.y - size * 0.7, size, ang, a: (0.55 + 0.45 * lit) * smooth((d - 6) / 10) });
+    list.push({ x: c.x, y: c.y - size * 0.7, size: size * (1 + 0.25 * lit), ang, a: (0.3 + 0.7 * lit) * smooth((d - 6) / 10) });
   }
   list.sort((p, q) => p.y - q.y).forEach(c => navChevron(ctx, c.x, c.y, c.size, c.ang, c.a));
 }
 // The little arrow in the banner.
-function navIcon(ctx, cx, cy, m) {
-  ctx.save(); ctx.translate(cx, cy); ctx.lineWidth = 3.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#fff';
+function navIcon(ctx, cx, cy, m, k) {
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(k || 1, k || 1); ctx.lineWidth = 3.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#fff';
   const head = (px, py, ang) => { ctx.save(); ctx.translate(px, py); ctx.rotate(ang); ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(6, 3); ctx.lineTo(-6, 3); ctx.closePath(); ctx.fill(); ctx.restore(); };
   const path = pts => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); };
   const s = m.side === 'left' ? -1 : 1;
@@ -419,7 +458,7 @@ function navDrawBanner(ctx, x, y, w, h, top) {
   const eta = nav.arrived ? '' : fmtEta(nav.remainSec);
   const left = nav.arrived ? '' : fmtDist(nav.total - along) + ' \u00b7 ' + fmtMins(nav.remainSec);
   navBanner = { remind, arrows, title, sub, eta, left, ahead };
-  const bw = Math.min(w - 16, 380), bh = 64, bx = x + (w - bw) / 2, by = y + top, tile = arrows ? 64 : 48, font = 'system-ui, -apple-system, Segoe UI, sans-serif';
+  const bw = Math.min(w - 16, 380), bh = 64, bx = x + (w - bw) / 2, by = y + top, tile = arrows ? 64 : 54, font = 'system-ui, -apple-system, Segoe UI, sans-serif';
   ctx.fillStyle = remind ? 'rgba(24,92,214,.94)' : 'rgba(10,12,16,.78)'; recBox(ctx, bx, by, bw, bh, 16); ctx.fill();
   if (remind && now - m.remindAt < 2600) {
     const t = (now - m.remindAt) / 2600;
@@ -433,7 +472,7 @@ function navDrawBanner(ctx, x, y, w, h, top) {
       const lit = 1 - Math.min(1, Math.abs(((i - wave + 8) % 4) - 0.5) / 1.4);
       navChevron(ctx, bx + 6 + tile / 2 + dir * (i - 1) * 16, by + bh / 2, 26, dir > 0 ? 0 : Math.PI, 0.4 + 0.6 * lit);
     }
-  } else navIcon(ctx, bx + 6 + tile / 2, by + bh / 2, m);
+  } else navIcon(ctx, bx + 6 + tile / 2, by + bh / 2, m, 1.5);
   const fit = (t, max) => { if (ctx.measureText(t).width <= max) return t; while (t.length > 1 && ctx.measureText(t + '\u2026').width > max) t = t.slice(0, -1); return t + '\u2026'; };
   const tx = bx + tile + 16;
   // on the right: the arrival time, and under it the distance and time left
@@ -448,6 +487,24 @@ function navDrawBanner(ctx, x, y, w, h, top) {
   ctx.fillText(fit(title, bx + bw - 16 - rw - tx), tx, by + 22);
   ctx.font = '600 12.5px ' + font; ctx.fillStyle = '#e8effa';
   ctx.fillText(fit(sub || '', bx + bw - 10 - tx), tx, by + 48);
+  // The big turn arrows: under the banner, in the upper part of the screen, a wide strip of large chevrons
+  // streaming the way to turn. They come in small and faint at one end and grow and brighten as they run
+  // to the other, one step every 0.4 seconds.
+  let bottom = by + bh;
+  if (arrows) {
+    const S = clamp(Math.min(bw * 0.17, h * 0.16), 34, 64), sh = Math.round(S * 1.3), sy = by + bh + 6, dir = m.side === 'left' ? -1 : 1;
+    ctx.fillStyle = 'rgba(6,30,92,.42)'; recBox(ctx, bx, sy, bw, sh, 16); ctx.fill();
+    ctx.save(); recBox(ctx, bx, sy, bw, sh, 16); ctx.clip();
+    const gap = S * 0.74, n = Math.ceil(bw / gap) + 1, ph = (now / 400) % 1;
+    for (let i = -1; i < n; i++) {
+      const u = (i + ph) * gap, t = clamp(u / bw, 0, 1);      // t: 0 where they come in, 1 where they leave
+      const fade = smooth(t / 0.12) * smooth((1 - t) / 0.1);
+      navChevron(ctx, dir > 0 ? bx + u : bx + bw - u, sy + sh / 2, S * (0.7 + 0.42 * t), dir > 0 ? 0 : Math.PI, fade * (0.6 + 0.4 * t));
+    }
+    ctx.restore();
+    bottom = sy + sh;
+  }
+  navBanner.bottom = bottom - y; navBanner.big = arrows;
 }
 // Runs every screen frame (from index.html): keeps the guidance drawn over the map, and over the camera
 // picture when the camera is on, up to date.
@@ -470,7 +527,17 @@ function navFrame(ease) {
   const box = $('camPane'), cw = box.clientWidth, ch = box.clientHeight;
   if (camOn && cw && ch) {
     const btn = $('flipBtn'), top = btn.offsetHeight ? btn.offsetTop + btn.offsetHeight + 8 : 10;
-    navDraw(fresh(cv, cw, ch), 0, 0, cw, ch, top);
+    const cx2 = fresh(cv, cw, ch);
+    navDraw(cx2, 0, 0, cw, ch, top);
+    const band = !nav.arrived && nav.live && facing === 'environment' && camLive();
+    if (!band) bandSince = 0; else if (!bandSince) bandSince = performance.now();
+    if (band && !navTrim.set && performance.now() - bandSince < 9000) {
+      const t = 'Drag the picture to line the blue band up with your lane';
+      cx2.font = '600 12px system-ui, -apple-system, Segoe UI, sans-serif'; cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
+      const tw = Math.min(cw - 12, cx2.measureText(t).width + 20);
+      cx2.fillStyle = 'rgba(10,12,16,.72)'; recBox(cx2, (cw - tw) / 2, ch - 30, tw, 22, 11); cx2.fill();
+      cx2.fillStyle = '#fff'; cx2.fillText(t, cw / 2, ch - 19, tw - 12);
+    }
     arDrawn = true;
   } else if (arDrawn) { wipe(cv); arDrawn = false; }
   // the map: chevrons at the next turn, and the banner when there is no camera picture to carry it
@@ -481,6 +548,8 @@ function navFrame(ease) {
   if (onMap) navDrawBanner(ctx, 0, 0, w, h, pane.getBoundingClientRect().top < 1 ? Math.max(10, $('safeProbe').offsetHeight) : 10);
   // on a narrow screen the banner covers the map's own buttons, so they move down below it
   pane.classList.toggle('banner', onMap && !!navBanner && w < 700);
+  const drop = onMap && navBanner ? Math.round(navBanner.bottom + 8 - (pane.getBoundingClientRect().top < 1 ? Math.max(10, $('safeProbe').offsetHeight) : 10)) : 72;
+  if (pane._drop !== drop) { pane._drop = drop; pane.style.setProperty('--bh', drop + 'px'); }
   mapArDrawn = true;
 }
 
@@ -552,6 +621,7 @@ async function destPick(d) {
 }
 // Called once by index.html when the page's own code is ready.
 function navInit() {
+  navTrimInit();
 $('destBtn').onclick = () => {
   if (nav) { navEnd(); return; }
   $('destCover').classList.remove('hidden');

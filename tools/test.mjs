@@ -53,6 +53,7 @@ try {
   await page.send('Runtime.enable'); await page.send('Log.enable'); await page.send('Page.enable');
   await browser.send('Browser.grantPermissions', { origin: new URL(URL0).origin, permissions: ['geolocation', 'videoCapture'] });
   await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DL });
+  const { UA0, PLAT0 } = await (async () => { const r = await page.send('Runtime.evaluate', { expression: 'JSON.stringify([navigator.userAgent, navigator.platform])', returnByValue: true }); const [u, p] = JSON.parse(r.result.value); return { UA0: u, PLAT0: p }; })();
   const metrics = (w, h) => page.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true, screenOrientation: w > h ? { type: 'landscapePrimary', angle: 90 } : { type: 'portraitPrimary', angle: 0 } });
   await metrics(390, 844);
 
@@ -107,7 +108,9 @@ try {
   check('position arrives and shows speed', s.fix && /^\d+$/.test(s.speedKmh) && Math.abs(Number(s.speedKmh) - 43) <= 6, { speed: s.speedKmh, note: s.gpsNote });
   check('direction worked out from movement (about 40°)', s.course != null && Math.abs(s.course - 40) < 8, s.course);
   check('map turned so travel direction is up', Math.abs(((s.bearing - 40 + 540) % 360) - 180) < 8, s.bearing);
-  check('arrow sits low on the map, centred', s.meY > 0.62 && s.meY < 0.82 && Math.abs(s.meX - 0.5) < 0.06, { meX: s.meX, meY: s.meY });
+  const me = await ev(`({ arrow: !!map.getLayer('me-arrow'), dot: !!map.getLayer('me-dot'), r: map.getPaintProperty('me-dot', 'circle-radius'), shown: map.queryRenderedFeatures({ layers: ['me-dot'] }).length })`);
+  check('your position on the map is a small dot, not an arrow', !me.arrow && me.dot && me.r <= 7 && me.shown >= 1, me);
+  check('the dot sits low on the map, centred', s.meY > 0.62 && s.meY < 0.82 && Math.abs(s.meX - 0.5) < 0.06, { meX: s.meX, meY: s.meY });
   check('trail is being drawn', s.trail >= 4, s.trail);
   const vb = await ev(`(r => ({ left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), text: $('viewBtn').textContent, pitch: Math.round(map.getPitch()), camLeft: Math.round($('camBtn').getBoundingClientRect().left) }))($('viewBtn').getBoundingClientRect())`);
   check('View button is at the top left, clear of the other buttons, showing the 3D view', vb.left < 195 && vb.top < 160 && vb.right < vb.camLeft && vb.text === 'View: 3D' && vb.pitch === 60, vb);
@@ -151,9 +154,9 @@ try {
   await shot('4-recording-landscape.jpg');
   await click('#recBtn');
   await sleep(3000);
-  const rec = await ev(`({ modal: !$('recModal').classList.contains('hidden'), info: $('recInfo').textContent, note: $('recNote').textContent, type: recFile && recFile.type, size: recFile && recFile.blob.size, name: recFile && recFile.name })`);
+  const rec = await ev(`({ notice: !$('recToast').classList.contains('hidden'), note: $('recNote').textContent, screens: document.querySelectorAll('.cover:not(.hidden)').length, photosBtn: !$('recSave').classList.contains('hidden'), recBtn: $('recBtn').textContent.trim(), covers: (r => r.width * r.height / (innerWidth * innerHeight))($('recToast').getBoundingClientRect()), type: recFile && recFile.type, size: recFile && recFile.blob.size, name: recFile && recFile.name })`);
   console.log('recording', JSON.stringify(rec));
-  check('recording finishes and offers the file', rec.modal && rec.size > 200000, rec);
+  check('recording finishes and is saved by itself: nothing to answer, only a short notice', rec.size > 200000 && rec.screens === 0 && rec.notice && /saved to Downloads/.test(rec.note) && !rec.photosBtn && rec.covers < 0.12 && /Record/.test(rec.recBtn), rec);
   await shot('5-recording-done.jpg');
 
   // Look inside the recording: pull frames out and measure both halves.
@@ -200,8 +203,8 @@ try {
   let fileOk = false, fileInfo = null;
   if (files.length) { const buf = fs.readFileSync(path.join(DL, files[0])); fileInfo = { name: files[0], bytes: buf.length, head: buf.subarray(4, 12).toString('latin1') }; fileOk = buf.length === rec.size && /ftyp|\x1a\x45\xdf\xa3/.test(buf.subarray(0, 12).toString('latin1')); fs.copyFileSync(path.join(DL, files[0]), path.join(OUT, 'test-recording' + path.extname(files[0]))); }
   check('file is saved to Downloads, complete, in MP4 format', fileOk && rec.type === 'video/mp4', fileInfo);
-  await click('#recClose'); await sleep(300);
-  check('closing the recording returns to the live view', await ev(`$('recModal').classList.contains('hidden') && recFile === null`));
+  check('the notice goes away by itself', await ev(`$('recToast').classList.contains('hidden') && recFile !== null`));
+  await ev(`recForget()`); await sleep(300);
 
   // ---- map handling ----
   await metrics(390, 844); await sleep(1500);
@@ -249,6 +252,22 @@ try {
   let a1 = await ar(); console.log('over the camera', JSON.stringify(a1));
   check('blue band is drawn on the road in the camera picture', a1.band > 4000, a1);
   check('chevrons and banner are drawn over the camera picture', a1.white > 600, a1);
+  // the band starts under the car, in the middle of the bottom edge of the camera picture
+  const bandAt = () => ev(`(() => { const c = $('ar'), y0 = Math.round(c.height * 0.9), d = c.getContext('2d').getImageData(0, y0, c.width, c.height - y0).data; let n = 0, sx = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] >= 40 && d[i + 2] > 200 && d[i] < 215 && d[i + 3] < 200) { n++; sx += (i / 4) % c.width; }
+    return { n, x: n ? Math.round(sx / n / c.width * 1000) / 1000 : null, trim: navTrim, big: navBanner && navBanner.big, bottom: navBanner && navBanner.bottom, paneH: $('camPane').clientHeight }; })()`);
+  const b1 = await bandAt();
+  check('the band starts under the car: centred at the bottom of the camera picture', b1.n > 300 && Math.abs(b1.x - 0.5) < 0.08, b1);
+  check('camera on: big turn arrows run under the banner, in the upper part of the picture', b1.big && b1.bottom < b1.paneH * 0.75, { bottom: b1.bottom, paneHeight: b1.paneH });
+  // dragging the camera picture moves the band (to allow for how the phone sits in its holder)
+  const cp = await ev(`(r => ({ x: r.left + r.width / 2, y: r.top + r.height * 0.85 }))($('camPane').getBoundingClientRect())`);
+  await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cp.x, y: cp.y, button: 'left', clickCount: 1 });
+  for (let k = 1; k <= 6; k++) await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cp.x + k * 10, y: cp.y, button: 'left', buttons: 1 });
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cp.x + 60, y: cp.y, button: 'left', clickCount: 1 });
+  await sleep(400);
+  const b2 = await bandAt(), kept = await ev(`localStorage.getItem('navcam-trim')`);
+  check('dragging the camera picture moves the band sideways, and that is remembered', b2.trim.set && b2.trim.yaw < -0.05 && b2.x > b1.x + 0.05 && !!kept, { before: b1.x, after: b2.x, trim: b2.trim, kept });
+  await ev(`navTrimReset()`); await sleep(300);
   check('white turn arrow is drawn on the map at the next turn', a1.turnOnMap === 2, a1.turnOnMap);
   await shot('9-guidance-before-turn.jpg');
 
@@ -268,7 +287,7 @@ try {
   fs.writeFileSync(path.join(OUT, 'frame-guidance.jpg'), Buffer.from(g.img.split(',')[1], 'base64')); delete g.img;
   console.log('guidance recording', JSON.stringify(g));
   check('the recorded video shows the blue band over the camera half', g.band > 2500 && g.dur > 5, g);
-  await click('#recClose'); await sleep(300);
+  await ev(`recForget()`); await sleep(300);
 
   // ---- camera off again: the full-screen map carries the banner, the arrival time and the chevrons ----
   await click('#camBtn'); await sleep(1500);
@@ -300,11 +319,24 @@ try {
   check('the turn reminder starts early: blue banner with chevrons well before the turn', near && early >= 200 && !missed, { firstSeenMetresBefore: early, startsAt: near && near.lim, missed });
   check('far from a turn the banner is plain (dark), near a turn it is blue', (!far || (far.shot.dark > 20000 && far.shot.blue < 15000)) && m1.blue > 20000, { far: far && { dark: far.shot.dark, blue: far.shot.blue }, nearBlue: m1.blue });
   check('arrival time is shown with the distance and time left', near && /^\d{1,2}:\d{2}/.test(near.eta) && /(km|m) . \d+ (min|h)/.test(near.left), near && { arrive: near.eta, left: near.left });
-  check('camera off: the banner is over the map and the map buttons sit below it', m1.shifted && m1.speedTop >= 80, { shifted: m1.shifted, speedTop: m1.speedTop });
+  check('camera off: the banner and the big turn arrows are at the top of the map, and the map buttons sit below them', m1.shifted && m1.banner && m1.banner.big && m1.banner.bottom > 120 && m1.speedTop >= m1.banner.bottom, { shifted: m1.shifted, arrowsBottom: m1.banner && m1.banner.bottom, speedTop: m1.speedTop });
+  const strip = () => ev(`(() => { const c = $('mapAr'), k = c.width / $('mapPane').clientWidth, y0 = Math.round((navBanner.bottom - 70) * k), d = c.getContext('2d').getImageData(0, y0, c.width, Math.round(60 * k)).data, o = []; for (let i = 0; i < d.length; i += 16) o.push(d[i] > 200 && d[i + 3] > 200 ? 1 : 0); return o.join(''); })()`);
+  const s1 = await strip(); await sleep(170); const s2 = await strip();
+  let moved = 0, lit = 0; for (let i = 0; i < s1.length; i++) { if (s1[i] === '1') lit++; if (s1[i] !== s2[i]) moved++; }
+  check('the big turn arrows are large and moving', lit > 800 && moved > 300, { brightPoints: lit, changedPoints: moved });
   check('chevrons stand over the map at the next turn', m1.low > 400, { whitePixels: m1.low });
   // record with the camera off: the video is the full-screen map with the banner
   await click('#recBtn'); await sleep(5000);
+  const dlBefore = fs.readdirSync(DL).length;
+  await page.send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', platform: 'iPhone' });
   await click('#recBtn'); await sleep(3000);
+  const ios = await ev(`({ seenAs: [recIos(), recIosSafari()], notice: !$('recToast').classList.contains('hidden'), note: $('recNote').textContent, photosBtn: !$('recSave').classList.contains('hidden'), screens: document.querySelectorAll('.cover:not(.hidden)').length })`);
+  await sleep(6000);
+  ios.stays = await ev(`!$('recToast').classList.contains('hidden')`);
+  ios.files = fs.readdirSync(DL).filter(f => !f.endsWith('.crdownload')).length - dlBefore;
+  await shot('9c-saved-notice-iphone.jpg');
+  await page.send('Emulation.setUserAgentOverride', { userAgent: UA0, platform: PLAT0 });
+  check('pretending to be an iPhone (Safari): the video is downloaded by itself, and the notice stays with a Save to Photos button', ios.seenAs[0] && ios.seenAs[1] && ios.notice && ios.stays && ios.photosBtn && ios.screens === 0 && ios.files === 1 && /Files/.test(ios.note), ios);
   const g2 = await ev(`(async () => {
     const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = recFile.url;
     await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('video will not load')); });
@@ -319,7 +351,7 @@ try {
   fs.writeFileSync(path.join(OUT, 'frame-map-only.jpg'), Buffer.from(g2.img.split(',')[1], 'base64')); delete g2.img;
   console.log('map-only recording', JSON.stringify(g2));
   check('recording with the camera off films the full-screen map with the banner', g2.w === 720 && g2.h === 1280 && g2.dur > 3.5 && g2.blue > 30000 && g2.sd > 8 && g2.change > 2, g2);
-  await click('#recClose'); await sleep(300);
+  await ev(`recForget()`); await sleep(300);
 
   // leave the route: a new one must be worked out by itself
   const before = await ev('({ n: navRequests, at: nav.reqAt })');
