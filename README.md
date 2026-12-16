@@ -2,6 +2,8 @@
 
 A phone web page that shows the camera and a map that follows you on one screen, guides you to a destination, and records both into one video.
 
+**Live at https://ellonavi.evccmalaysia.com** (open it on the phone).
+
 ## What it does
 
 - **Map**: satellite picture, road names, 3D buildings, tilt and rotate. A blue arrow shows where you are, a thin blue line shows where you have been, and your speed is shown in km/h.
@@ -41,13 +43,23 @@ node server.js
 
 Then open http://localhost:3300
 
-A phone only allows the camera and GPS on a secure (https) address, so to use it on a phone it has to be hosted online. `localhost` on the PC is the one exception.
+A phone only allows the camera and GPS on a secure (https) address, so on a phone use the live address above. `localhost` on the PC is the one exception.
+
+## Publishing
+
+The live site is a Hostinger web app connected to the GitHub repository `kienhui77/ellonavi` (branch `main`). Every push to GitHub is put live by Hostinger by itself, usually within a minute or two:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\push-github.ps1 "what changed"
+```
 
 ## Test
 
 ```powershell
 node tools\test.mjs <folder for screenshots and the test video>
 ```
+
+That tests the copy running on the PC. To test the live site instead, set `NAVCAM_URL=https://ellonavi.evccmalaysia.com/` first.
 
 ## Limits
 

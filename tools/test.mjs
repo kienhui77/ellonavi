@@ -15,7 +15,8 @@ const PROFILE = path.join(OUT, 'chrome-profile');
 const DL = path.join(OUT, 'downloads');
 fs.mkdirSync(PROFILE, { recursive: true }); fs.mkdirSync(DL, { recursive: true });
 for (const f of fs.readdirSync(DL)) fs.rmSync(path.join(DL, f), { force: true });
-const PORT = 9347, URL0 = 'http://localhost:3300/';
+// To test the live site instead: set NAVCAM_URL=https://ellonavi.evccmalaysia.com/
+const PORT = 9347, URL0 = process.env.NAVCAM_URL || 'http://localhost:3300/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', [
@@ -49,7 +50,7 @@ try {
     if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') report.errors.push('log: ' + m.params.entry.text + ' ' + (m.params.entry.url || ''));
   });
   await page.send('Runtime.enable'); await page.send('Log.enable'); await page.send('Page.enable');
-  await browser.send('Browser.grantPermissions', { origin: 'http://localhost:3300', permissions: ['geolocation', 'videoCapture'] });
+  await browser.send('Browser.grantPermissions', { origin: new URL(URL0).origin, permissions: ['geolocation', 'videoCapture'] });
   await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DL });
   const metrics = (w, h) => page.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true, screenOrientation: w > h ? { type: 'landscapePrimary', angle: 90 } : { type: 'portraitPrimary', angle: 0 } });
   await metrics(390, 844);
@@ -272,7 +273,12 @@ try {
   await ev(`navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })); startCam('environment').then(() => $('camMsgText').textContent)`).then(t => check('a blocked camera is explained on screen', /blocked/.test(t), t));
   await shot('7-camera-blocked.jpg');
 
-  check('no errors on the page', report.errors.length === 0, report.errors.slice(0, 8));
+  // On the live site the host's network first answers a hidden browser with its own automatic browser check
+  // (a 403 page that reloads by itself, and a favicon request from that page). That is the host, not the app.
+  const hostCheck = e => URL0.startsWith('https:') && (e === 'log: Failed to load resource: the server responded with a status of 403 () ' + URL0 || e.endsWith(' 404 () ' + URL0 + 'favicon.ico'));
+  const appErrors = report.errors.filter(e => !hostCheck(e));
+  if (appErrors.length !== report.errors.length) console.log('note: the host ran its automatic browser check before the first page load');
+  check('no errors on the page', appErrors.length === 0, appErrors.slice(0, 8));
   try { await browser.send('Browser.close'); } catch {}
 } catch (e) {
   console.log('TEST RUN FAILED: ' + e.stack);
