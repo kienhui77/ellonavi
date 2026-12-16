@@ -32,7 +32,8 @@
   }
   #cam { width: 100%; height: 100%; object-fit: cover; display: block; background: #000; }
   #cam.mirror { transform: scaleX(-1); }
-  #map { position: absolute; inset: 0; }
+  /* The sky colour shows above the horizon when the map is seen at a low angle. */
+  #map { position: absolute; inset: 0; background: linear-gradient(to bottom, #6fa8e0 0%, #b9d6f2 22%, #dbe8f4 40%); }
 
   .chip { position: absolute; z-index: 5; background: rgba(10,12,16,.66); color: #fff; border-radius: 12px; padding: 6px 10px; font-size: 13px; font-weight: 600; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
   .ob { position: absolute; z-index: 5; height: 40px; padding: 0 12px; border: 1px solid rgba(255,255,255,.25); border-radius: 12px; background: rgba(10,12,16,.66); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
@@ -53,7 +54,9 @@
   #modeBar { position: absolute; z-index: 5; right: 10px; top: var(--top); display: flex; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255,255,255,.25); background: rgba(10,12,16,.66); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
   #modeBar button { height: 40px; padding: 0 11px; border: 0; background: none; color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
   #modeBar button.on { background: var(--accent); }
-  #destBtn { left: 10px; top: calc(var(--top) + 74px); }
+  /* Under the speed, at the top left: Where to? and the View button, side by side. */
+  #leftRow { position: absolute; z-index: 5; left: 10px; top: calc(var(--top) + 74px); display: flex; gap: 6px; }
+  #leftRow .ob { position: static; }
   #destBtn.on { background: rgba(229,52,43,.82); border-color: transparent; }
   #camBtn { right: 10px; top: calc(var(--top) + 50px); }
   #camBtn.on { background: var(--accent); border-color: transparent; }
@@ -113,7 +116,10 @@
       <button type="button" data-mode="course">Direction up</button>
       <button type="button" data-mode="north">North up</button>
     </div>
-    <button id="destBtn" class="ob hidden" type="button">🔍 Where to?</button>
+    <div id="leftRow">
+      <button id="destBtn" class="ob hidden" type="button">🔍 Where to?</button>
+      <button id="viewBtn" class="ob hidden" type="button" title="Change how steeply the map is seen">View: 3D</button>
+    </div>
     <button id="camBtn" class="ob hidden" type="button">📷 Camera</button>
     <button id="recentre" class="ob hidden" type="button" aria-label="My location" title="My location"><span class="dot"></span></button>
   </div>
@@ -389,6 +395,30 @@ $('modeBar').onclick = e => {
   renderMode();
 };
 
+// ---- View button: how steeply the 3D map is seen. Each tap goes to the next view; it is remembered. ----
+// Flat is straight down from above; the 3D views look further ahead the lower they go. (Two fingers
+// dragged up or down on the map still tilt it freely.)
+const PITCH_KEY = 'navcam-pitch';
+const VIEWS = [{ pitch: 60, name: '3D' }, { pitch: 70, name: '3D far' }, { pitch: 0, name: 'Flat' }, { pitch: 40, name: '3D near' }];
+let viewIdx = 0;
+try { const p = localStorage.getItem(PITCH_KEY), i = VIEWS.findIndex(v => String(v.pitch) === p); if (i >= 0) viewIdx = i; } catch {}
+function viewLabel() { const t = 'View: ' + VIEWS[viewIdx].name; if ($('viewBtn').textContent !== t) $('viewBtn').textContent = t; }
+$('viewBtn').onclick = () => {
+  viewIdx = (viewIdx + 1) % VIEWS.length;
+  try { localStorage.setItem(PITCH_KEY, String(VIEWS[viewIdx].pitch)); } catch {}
+  map.easeTo({ pitch: VIEWS[viewIdx].pitch, duration: 500 });
+  viewLabel();
+};
+// Tilted by hand: the button names the nearest view, so the next tap moves on from there.
+map.on('pitchend', () => {
+  if (map.isEasing()) return;
+  const p = map.getPitch(); let best = 0;
+  VIEWS.forEach((v, i) => { if (Math.abs(v.pitch - p) < Math.abs(VIEWS[best].pitch - p)) best = i; });
+  viewIdx = best; viewLabel();
+});
+map.on('load', () => { if (VIEWS[viewIdx].pitch !== map.getPitch()) map.setPitch(VIEWS[viewIdx].pitch); });
+viewLabel();
+
 // Runs every screen frame: glide the arrow, move the map, and (while recording) copy the camera picture.
 function step(now) {
   requestAnimationFrame(step);
@@ -488,6 +518,7 @@ $('startBtn').onclick = () => {
   $('startCover').classList.add('hidden');
   $('recBtn').classList.remove('hidden');
   $('destBtn').classList.remove('hidden');
+  $('viewBtn').classList.remove('hidden');
   $('camBtn').classList.remove('hidden');
   $('recentre').classList.remove('hidden');
   map.resize();
@@ -620,6 +651,9 @@ function recMapFrame() {
   if (!mc.width || !mc.height) return;
   ctx.setTransform(st.u, 0, 0, st.u, 0, 0);
   ctx.save(); ctx.beginPath(); ctx.rect(M.x, M.y, M.w, M.h); ctx.clip();
+  // sky first (it shows above the horizon at a low viewing angle), then the map picture over it
+  const sky = ctx.createLinearGradient(0, M.y, 0, M.y + M.h); sky.addColorStop(0, '#6fa8e0'); sky.addColorStop(0.22, '#b9d6f2'); sky.addColorStop(0.4, '#dbe8f4');
+  ctx.fillStyle = sky; ctx.fillRect(M.x, M.y, M.w, M.h);
   try { drawCover(ctx, mc, mc.width, mc.height, M.x, M.y, M.w, M.h, false); } catch {}
   // The turn chevrons drawn over the map, placed and sized the way they are on screen.
   const box = map.getContainer(), bw = box.clientWidth, bh = box.clientHeight;

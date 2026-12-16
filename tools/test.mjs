@@ -109,6 +109,14 @@ try {
   check('map turned so travel direction is up', Math.abs(((s.bearing - 40 + 540) % 360) - 180) < 8, s.bearing);
   check('arrow sits low on the map, centred', s.meY > 0.62 && s.meY < 0.82 && Math.abs(s.meX - 0.5) < 0.06, { meX: s.meX, meY: s.meY });
   check('trail is being drawn', s.trail >= 4, s.trail);
+  const vb = await ev(`(r => ({ left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), text: $('viewBtn').textContent, pitch: Math.round(map.getPitch()), camLeft: Math.round($('camBtn').getBoundingClientRect().left) }))($('viewBtn').getBoundingClientRect())`);
+  check('View button is at the top left, clear of the other buttons, showing the 3D view', vb.left < 195 && vb.top < 160 && vb.right < vb.camLeft && vb.text === 'View: 3D' && vb.pitch === 60, vb);
+  const views = [];
+  for (let i = 0; i < 4; i++) { await click('#viewBtn'); await sleep(900); views.push(await ev(`$('viewBtn').textContent + ' ' + Math.round(map.getPitch())`)); if (i < 3) await shot(['2c-view-far.jpg', '2d-view-flat.jpg', '2e-view-near.jpg'][i]); }
+  check('each tap on View changes how steeply the map is seen, and comes back round', views.join(' | ') === 'View: 3D far 70 | View: Flat 0 | View: 3D near 40 | View: 3D 60', views);
+  await sleep(600);
+  s = await state();
+  check('after changing the view the map still follows you, low on the screen', s.follow && s.meY > 0.62 && s.meY < 0.82 && Math.abs(s.meX - 0.5) < 0.06, { meX: s.meX, meY: s.meY });
   const loc = await ev(`(r => ({ right: Math.round(innerWidth - r.right), bottom: Math.round(innerHeight - r.bottom), w: Math.round(r.width), h: Math.round(r.height), text: $('recentre').getAttribute('aria-label'), dot: Math.round($('recentre').querySelector('.dot').getBoundingClientRect().width), recBottom: Math.round(innerHeight - $('recBtn').getBoundingClientRect().bottom), creditRight: Math.round(document.querySelector('.maplibregl-ctrl-attrib').getBoundingClientRect().right), left: Math.round(r.left) }))($('recentre').getBoundingClientRect())`);
   check('"My location" is a small round dot button in the lower right corner, level with Record', s.locShown && loc.right <= 14 && loc.bottom === loc.recBottom && loc.bottom <= 24 && loc.w === loc.h && loc.w <= 42 && loc.dot > 0 && loc.dot <= 16 && /My location/.test(loc.text), loc);
   check('the dot glows while it is in use (map following you)', s.follow && s.locGlow && !s.locAway);

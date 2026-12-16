@@ -8,6 +8,7 @@ A phone web page with a 3D map that follows you on the whole screen, guides you 
 
 - **Map, full screen**: satellite picture, road names, 3D buildings, tilt and rotate. A blue arrow shows where you are, a thin blue line shows where you have been, and your speed is shown in km/h.
 - **Direction up / North up**: in Direction up the map turns so the road ahead is on top and you sit low on the map, like a navigation screen. Dragging the map lets you look around.
+- **View** (top left, beside Where to?): each tap changes how steeply the 3D map is seen: 3D, 3D far (low, looking further ahead), Flat (straight down) and 3D near. The choice is remembered. Two fingers dragged up or down on the map still tilt it freely.
 - **My location** (the small round dot in the lower right corner): brings the map back to where you are. It glows blue while the map is following you and goes grey when the map has been moved away.
 - **Where to?**: type a place, street or address (or a position as two numbers) and pick from the list. Recent places are remembered on the phone.
 - **Guidance**:
