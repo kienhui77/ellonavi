@@ -224,7 +224,7 @@ try {
   check('driving the route: position is tracked along it', turn && turn.along > 50 && turn.off < 12, turn);
   check('next turn is announced with a direction and a street', turn && /left|right|exit|roundabout|U-turn/i.test(turn.text), turn && turn.text);
   const ar = () => ev(`(() => { const c = $('ar'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let band = 0, white = 0, any = 0;
-    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 40) continue; any++; if (d[i + 2] > 200 && d[i] < 150) band++; else if (d[i] > 220 && d[i + 1] > 230 && d[i + 2] > 240) white++; }
+    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 40) continue; any++; if (d[i + 2] > 200 && d[i] < 215 && d[i + 3] < 200) band++; else if (d[i] > 220 && d[i + 1] > 230 && d[i + 2] > 240) white++; }
     return { w: c.width, h: c.height, any, band, white, turnOnMap: map.getSource('turn').serialize().data.features ? map.getSource('turn').serialize().data.features.length : 0 }; })()`);
   let a1 = await ar(); console.log('over the camera', JSON.stringify(a1));
   check('blue band is drawn on the road in the camera picture', a1.band > 4000, a1);
@@ -243,7 +243,7 @@ try {
     v.currentTime = 1.5; await Promise.race([new Promise(r => { v.onseeked = r; }), new Promise(r => setTimeout(r, 4000))]);
     x.drawImage(v, 0, 0);
     const d = x.getImageData(0, 0, c.width, Math.floor(c.height * 0.42)).data; let band = 0;
-    for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 170 && d[i + 2] > d[i + 1] + 25 && d[i] < 150) band++;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 105 && d[i] < 125) band++;
     return { w: c.width, h: c.height, dur: v.duration, band, img: c.toDataURL('image/jpeg', 0.8) }; })()`);
   fs.writeFileSync(path.join(OUT, 'frame-guidance.jpg'), Buffer.from(g.img.split(',')[1], 'base64')); delete g.img;
   console.log('guidance recording', JSON.stringify(g));

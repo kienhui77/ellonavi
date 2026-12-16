@@ -185,9 +185,10 @@ function navMapInit() {
   map.addSource('route', { type: 'geojson', data: emptyFC() });
   // The band is drawn above the 3D buildings so it stays bright, and it widens as the map zooms in.
   const wide = k => ['interpolate', ['exponential', 2], ['zoom'], 11, 4 * k, 17.5, 15 * k, 20, 56 * k];
-  map.addLayer({ id: 'route-edge', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#0a3fb5', 'line-width': wide(1.4), 'line-opacity': 0.95 } }, 'me-acc');
-  map.addLayer({ id: 'route-band', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#2f8bff', 'line-width': wide(1) } }, 'me-acc');
-  map.addLayer({ id: 'route-shine', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#b5dcff', 'line-width': wide(0.22), 'line-opacity': 0.9 } }, 'me-acc');
+  // See-through blue with a soft glow at the edges, so the road underneath still shows.
+  map.addLayer({ id: 'route-edge', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#409cff', 'line-width': wide(1.7), 'line-opacity': 0.38, 'line-blur': 7 } }, 'me-acc');
+  map.addLayer({ id: 'route-band', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#58a8ff', 'line-width': wide(1), 'line-opacity': 0.55, 'line-blur': 1.5 } }, 'me-acc');
+  map.addLayer({ id: 'route-shine', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#d6ecff', 'line-width': wide(0.3), 'line-opacity': 0.4, 'line-blur': 2 } }, 'me-acc');
   map.addSource('turn', { type: 'geojson', data: emptyFC() });
   map.addLayer({ id: 'turn-edge', type: 'line', source: 'turn', filter: ['==', '$type', 'LineString'], layout: round, paint: { 'line-color': '#0a2a66', 'line-width': 9 } }, 'me-acc');
   map.addLayer({ id: 'turn-line', type: 'line', source: 'turn', filter: ['==', '$type', 'LineString'], layout: round, paint: { 'line-color': '#fff', 'line-width': 5 } }, 'me-acc');
@@ -258,28 +259,63 @@ function navDrawRoad(ctx, x, y, w, h) {
   const x0 = live.qx * cosT - live.qy * sinT;
   const at = d => { const p = navPointAt(along + d, live.seg), l = local(p); l[0] -= x0 * (1 - smooth(d / 50)); return l; };
 
-  // -- the blue band --
-  const samples = [];
-  const reach = Math.min(150, nav.total - along);
-  for (let d = 3; d <= reach; d += d < 30 ? 2 : 4) { const l = at(d); if (samples.length && l[1] < 1) break; samples.push(l); }
+  // -- the blue band: see-through, soft at the edges, from under the car to just past the next turn,
+  //    where it ends in a glowing ring on the road --
+  const turnM = navNextMan(along, 8);
+  const turnAhead = turnM && (turnM.side !== 'straight' || turnM.type === 'arrive') ? turnM.at - along : null;
+  const reach = Math.min(150, nav.total - along, turnAhead != null ? Math.max(6, turnAhead + (turnM.type === 'arrive' ? 0 : 18)) : Infinity);
+  const marked = reach < 150;   // the band stops at a turn or at the destination, not just out of sight
+  let samples = [];
+  for (let d = 3; ; d += d < 30 ? 2 : 4) { const dd = Math.min(d, reach), l = at(dd); if (samples.length && l[1] < 1) break; samples.push(l); if (dd >= reach) break; }
+  // round off the corners: a route turns at a sharp point, a car does not
+  for (let pass = 0; pass < 4; pass++) samples = samples.map((p, i) => i === 0 || i === samples.length - 1 ? p
+    : [(samples[i - 1][0] + 2 * p[0] + samples[i + 1][0]) / 4, (samples[i - 1][1] + 2 * p[1] + samples[i + 1][1]) / 4]);
   if (samples.length >= 2) {
-    const L = [], R = [];
-    for (let i = 0; i < samples.length; i++) {
-      const a = samples[Math.max(0, i - 1)], b = samples[Math.min(samples.length - 1, i + 1)];
-      let tx = b[0] - a[0], tz = b[1] - a[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
-      const l = proj(samples[i][0] - tz * BAND_HALF, -CAM_HEIGHT, samples[i][1] + tx * BAND_HALF), r = proj(samples[i][0] + tz * BAND_HALF, -CAM_HEIGHT, samples[i][1] - tx * BAND_HALF);
-      if (!l || !r) { if (L.length) break; continue; }
-      L.push(l); R.push(r);
-    }
-    if (L.length >= 2) {
-      let yTop = Infinity; L.concat(R).forEach(p => { if (p[1] < yTop) yTop = p[1]; });
-      const yBot = y + h, g = ctx.createLinearGradient(0, yBot, 0, Math.min(yTop, yBot - 1));
-      g.addColorStop(0, 'rgba(47,139,255,.62)'); g.addColorStop(1, 'rgba(70,160,255,.34)');
-      ctx.beginPath(); L.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
-      for (let i = R.length - 1; i >= 0; i--) ctx.lineTo(R[i][0], R[i][1]);
-      ctx.closePath(); ctx.fillStyle = g; ctx.fill();
-      ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(190,225,255,.95)'; ctx.shadowColor = '#3aa0ff'; ctx.shadowBlur = 10;
-      for (const E of [L, R]) { ctx.beginPath(); E.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
+    const thin = Math.max(7, h * 0.022);   // the least thickness of the band on the picture
+    const edges = half => {
+      const L = [], R = [];
+      for (let i = 0; i < samples.length; i++) {
+        const p = samples[Math.max(0, i - 1)], q = samples[Math.min(samples.length - 1, i + 1)];
+        let tx = q[0] - p[0], tz = q[1] - p[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+        const l = proj(samples[i][0] - tz * half, -CAM_HEIGHT, samples[i][1] + tx * half), r = proj(samples[i][0] + tz * half, -CAM_HEIGHT, samples[i][1] - tx * half);
+        if (!l || !r) { if (L.length) break; continue; }
+        // Far away the band would shrink to a hair: keep it a ribbon thick enough to see.
+        const dx = r[0] - l[0], dy = r[1] - l[1], len = Math.hypot(dx, dy), min = thin * (half / BAND_HALF);
+        if (len < min) { const ux = len > 0.01 ? dx / len : 0, uy = len > 0.01 ? dy / len : 1, mx = (l[0] + r[0]) / 2, my = (l[1] + r[1]) / 2; l[0] = mx - ux * min / 2; l[1] = my - uy * min / 2; r[0] = mx + ux * min / 2; r[1] = my + uy * min / 2; }
+        L.push(l); R.push(r);
+      }
+      return [L, R];
+    };
+    // A soft-edged shape: the shape itself is drawn far off the picture and only its blurred shadow lands on
+    // it. (Shadow distance and blur are counted in real pixels, so both are scaled to the canvas.)
+    const sc = ctx.getTransform().a || 1, OFF = 30000;
+    const soft = (L, R, color, blur) => {
+      if (L.length < 2) return;
+      ctx.save(); ctx.shadowColor = color; ctx.shadowBlur = blur * sc; ctx.shadowOffsetX = OFF; ctx.shadowOffsetY = 0; ctx.fillStyle = '#000';
+      ctx.beginPath(); L.forEach((p, i) => i ? ctx.lineTo(p[0] - OFF / sc, p[1]) : ctx.moveTo(p[0] - OFF / sc, p[1]));
+      for (let i = R.length - 1; i >= 0; i--) ctx.lineTo(R[i][0] - OFF / sc, R[i][1]);
+      ctx.closePath(); ctx.fill(); ctx.restore();
+    };
+    const [L, R] = edges(BAND_HALF), [Lc, Rc] = edges(BAND_HALF * 0.5);
+    soft(L, R, 'rgba(64,156,255,.46)', 7);          // the band: blue, see-through
+    soft(Lc, Rc, 'rgba(190,226,255,.26)', 6);       // a lighter middle, as if lit from within
+    ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = 1.3; ctx.strokeStyle = 'rgba(214,236,255,.42)'; ctx.shadowColor = 'rgba(120,190,255,.9)'; ctx.shadowBlur = 6 * sc;
+    for (const E of [L, R]) { if (E.length < 2) continue; ctx.beginPath(); E.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
+    ctx.restore();
+
+    // the ring at the end of the band, lying on the road: a bright dot with ripples around it
+    const tip = samples[samples.length - 1], c = marked && L.length === samples.length ? proj(tip[0], -CAM_HEIGHT, tip[1]) : null;
+    if (c) {
+      const up = proj(tip[0], -CAM_HEIGHT, tip[1] + 0.5), dn = proj(tip[0], -CAM_HEIGHT, Math.max(1.2, tip[1] - 0.5));
+      const mx = Math.max(14, f / c[2]), my = Math.max(mx * 0.28, up && dn ? Math.abs(dn[1] - up[1]) : 0);   // pixels per metre across and along the road
+      const beat = 0.5 + 0.5 * Math.sin(performance.now() / 320);
+      ctx.save(); ctx.shadowColor = 'rgba(90,175,255,.95)'; ctx.shadowBlur = 8 * sc; ctx.lineCap = 'round';
+      ctx.fillStyle = 'rgba(240,248,255,.95)'; ctx.beginPath(); ctx.ellipse(c[0], c[1], mx * 0.24, my * 0.24, 0, 0, 7); ctx.fill();
+      ctx.strokeStyle = 'rgba(232,244,255,.9)'; ctx.lineWidth = Math.max(1.4, mx * 0.09);
+      for (const [r, alpha] of [[0.62, 0.9], [1.05, 0.35 + 0.5 * beat]]) {
+        ctx.globalAlpha = alpha;
+        for (const mid of [0, Math.PI]) { ctx.beginPath(); ctx.ellipse(c[0], c[1], mx * r, my * r, 0, mid - 0.95, mid + 0.95); ctx.stroke(); }
+      }
       ctx.restore();
     }
   }
