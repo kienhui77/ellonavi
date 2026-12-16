@@ -75,6 +75,8 @@ try {
   let ready = false;
   for (let i = 0; i < 80 && !ready; i++) { await sleep(250); try { ready = await ev('typeof mapReady !== "undefined" && mapReady'); } catch {} }
   check('map loads', ready);
+  const one = await ev(`({ separate: !!document.querySelector('script[src*="nav.js"]'), guidance: typeof navFrame === 'function' && typeof navTrimInit === 'function' })`);
+  check('the page and its guidance code arrive as one document (a phone cannot keep an old half)', !one.separate && one.guidance, one);
   check('page is a secure context (camera allowed)', await ev('isSecureContext'));
   await shot('1-start.jpg');
 
