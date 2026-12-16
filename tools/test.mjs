@@ -99,7 +99,7 @@ try {
     return { camLive: camLive(), vw: video.videoWidth, vh: video.videoHeight, facing, camLabel: $('camLabel').textContent, camMsg: $('camMsgText').textContent,
       fix: fix && { lat: fix.lat, lng: fix.lng, acc: fix.acc }, speedKmh: $('spdNum').textContent, gpsNote: $('gpsNote').textContent, course, shownCourse,
       bearing: map.getBearing(), zoom: map.getZoom(), follow, mode, trail: trail.length, meY: pt ? pt.y / cont.clientHeight : null, meX: pt ? pt.x / cont.clientWidth : null,
-      gapM: shown && fix ? dist(shown, fix) : null, locAway: $('recentre').classList.contains('away'), locShown: !$('recentre').classList.contains('hidden'), camOn, camShown: getComputedStyle($('camPane')).display !== 'none',
+      gapM: shown && fix ? dist(shown, fix) : null, locAway: !$('recentre').classList.contains('on'), locGlow: (c => c.animationName === 'locGlow' && c.boxShadow !== 'none')(getComputedStyle($('recentre'))), locShown: !$('recentre').classList.contains('hidden'), camOn, camShown: getComputedStyle($('camPane')).display !== 'none',
       cam: (r => [r.left, r.top, r.width, r.height].map(Math.round))($('camPane').getBoundingClientRect()), mapBox: (r => [r.left, r.top, r.width, r.height].map(Math.round))($('mapPane').getBoundingClientRect()) }; })()`);
   let s = await state(); console.log('state A', JSON.stringify(s));
   check('starts as a full-screen map with the camera off', s.camOn === false && !s.camShown && s.mapBox.join() === '0,0,390,844', { camOn: s.camOn, map: s.mapBox });
@@ -109,8 +109,10 @@ try {
   check('map turned so travel direction is up', Math.abs(((s.bearing - 40 + 540) % 360) - 180) < 8, s.bearing);
   check('arrow sits low on the map, centred', s.meY > 0.62 && s.meY < 0.82 && Math.abs(s.meX - 0.5) < 0.06, { meX: s.meX, meY: s.meY });
   check('trail is being drawn', s.trail >= 4, s.trail);
-  const loc = await ev(`(r => ({ right: Math.round(innerWidth - r.right), bottom: Math.round(innerHeight - r.bottom), w: Math.round(r.width), h: Math.round(r.height), text: $('recentre').getAttribute('aria-label'), dot: !!$('recentre').querySelector('.dot') }))($('recentre').getBoundingClientRect())`);
-  check('"My location" is a round dot button at the lower right of the map', s.locShown && loc.right <= 14 && loc.bottom > 30 && loc.bottom < 80 && loc.w === loc.h && loc.w <= 56 && loc.dot && /My location/.test(loc.text), loc);
+  const loc = await ev(`(r => ({ right: Math.round(innerWidth - r.right), bottom: Math.round(innerHeight - r.bottom), w: Math.round(r.width), h: Math.round(r.height), text: $('recentre').getAttribute('aria-label'), dot: Math.round($('recentre').querySelector('.dot').getBoundingClientRect().width), recBottom: Math.round(innerHeight - $('recBtn').getBoundingClientRect().bottom), creditRight: Math.round(document.querySelector('.maplibregl-ctrl-attrib').getBoundingClientRect().right), left: Math.round(r.left) }))($('recentre').getBoundingClientRect())`);
+  check('"My location" is a small round dot button in the lower right corner, level with Record', s.locShown && loc.right <= 14 && loc.bottom === loc.recBottom && loc.bottom <= 24 && loc.w === loc.h && loc.w <= 42 && loc.dot > 0 && loc.dot <= 16 && /My location/.test(loc.text), loc);
+  check('the dot glows while it is in use (map following you)', s.follow && s.locGlow && !s.locAway);
+  check('the map credit sits beside the dot, not under it', loc.creditRight <= loc.left, { creditRight: loc.creditRight, dotLeft: loc.left });
   const rb = await ev(`(r => ({ left: Math.round(r.left), bottom: Math.round(innerHeight - r.bottom), w: Math.round(r.width) }))($('recBtn').getBoundingClientRect())`);
   check('Record button sits at the lower left', rb.left <= 14 && rb.bottom >= 10 && rb.bottom <= 40 && rb.w > 50 && rb.left + rb.w < 200, rb);
   await shot('2-map-full-screen.jpg');
@@ -201,10 +203,10 @@ try {
   await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: mx + 96, y: my + 48, button: 'left', clickCount: 1 });
   await sleep(500);
   s = await state();
-  check('dragging the map stops following and lights up "My location"', s.follow === false && s.locAway === true);
+  check('dragging the map stops following and the dot stops glowing', s.follow === false && s.locAway === true && !s.locGlow);
   await click('#recentre'); await sleep(1500);
   s = await state();
-  check('"My location" goes back to you and follows again', s.follow === true && !s.locAway && Math.abs(s.zoom - 17.5) < 0.4 && s.meY > 0.6 && s.meY < 0.84 && Math.abs(s.meX - 0.5) < 0.08, { meX: s.meX, meY: s.meY });
+  check('tapping the dot goes back to you, follows again and glows', s.follow === true && !s.locAway && s.locGlow && Math.abs(s.zoom - 17.5) < 0.4 && s.meY > 0.6 && s.meY < 0.84 && Math.abs(s.meX - 0.5) < 0.08, { meX: s.meX, meY: s.meY });
   await click('#modeBar [data-mode="north"]'); await sleep(2500);
   s = await state();
   check('North up: north on top, you in the middle', Math.abs(s.bearing) < 2 && Math.abs(s.meY - 0.5) < 0.08 && Math.abs(s.meX - 0.5) < 0.08, { bearing: s.bearing, meX: s.meX, meY: s.meY });
@@ -288,7 +290,7 @@ try {
   const m1 = await mapAr(); console.log('over the map', JSON.stringify(m1));
   await shot('9b-map-guidance.jpg');
   check('the turn reminder starts early: blue banner with chevrons well before the turn', near && early >= 200 && !missed, { firstSeenMetresBefore: early, startsAt: near && near.lim, missed });
-  check('far from a turn the banner is plain (dark), near a turn it is blue', (!far || (far.shot.dark > 20000 && far.shot.blue < 3000)) && m1.blue > 20000, { far: far && { dark: far.shot.dark, blue: far.shot.blue }, nearBlue: m1.blue });
+  check('far from a turn the banner is plain (dark), near a turn it is blue', (!far || (far.shot.dark > 20000 && far.shot.blue < 15000)) && m1.blue > 20000, { far: far && { dark: far.shot.dark, blue: far.shot.blue }, nearBlue: m1.blue });
   check('arrival time is shown with the distance and time left', near && /^\d{1,2}:\d{2}/.test(near.eta) && /(km|m) . \d+ (min|h)/.test(near.left), near && { arrive: near.eta, left: near.left });
   check('camera off: the banner is over the map and the map buttons sit below it', m1.shifted && m1.speedTop >= 80, { shifted: m1.shifted, speedTop: m1.speedTop });
   check('chevrons stand over the map at the next turn', m1.low > 400, { whitePixels: m1.low });

@@ -57,12 +57,15 @@
   #destBtn.on { background: rgba(229,52,43,.82); border-color: transparent; }
   #camBtn { right: 10px; top: calc(var(--top) + 50px); }
   #camBtn.on { background: var(--accent); border-color: transparent; }
-  /* My location: a round button with a dot, always at the lower right of the map, above the map credit.
-     It turns blue when the map has been moved away from you. */
-  #recentre { right: 10px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 38px); width: 50px; height: 50px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
-  #recentre .dot { width: 18px; height: 18px; border-radius: 50%; background: #1f6feb; border: 3px solid #fff; box-shadow: 0 0 0 3px rgba(76,141,255,.45); }
-  #recentre.away { background: var(--accent); border-color: transparent; }
-  #recentre.away .dot { background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.4); }
+  /* My location: a small round button with a dot, in the lower right corner of the map, level with the
+     Record button. It glows blue while it is in use (the map is following you) and is plain grey when the
+     map has been moved away. The map credit sits just to its left. */
+  #recentre { right: 10px; bottom: max(18px, env(safe-area-inset-bottom)); width: 40px; height: 40px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+  #recentre .dot { width: 12px; height: 12px; border-radius: 50%; background: #8a93a3; border: 2px solid #fff; }
+  #recentre.on { border-color: rgba(120,180,255,.95); animation: locGlow 1.8s ease-in-out infinite; }
+  #recentre.on .dot { background: #3d8bff; box-shadow: 0 0 7px 3px rgba(76,157,255,.95); }
+  @keyframes locGlow { 0%, 100% { box-shadow: 0 0 8px 2px rgba(76,141,255,.7); } 50% { box-shadow: 0 0 16px 6px rgba(76,141,255,1); } }
+  #mapPane .maplibregl-ctrl-bottom-right { right: 46px; bottom: max(8px, calc(env(safe-area-inset-bottom) - 10px)); }
 
   #recBtn { position: fixed; z-index: 20; left: max(10px, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom)); height: 58px; min-width: 58px; padding: 0 20px; border-radius: 29px; border: 3px solid #fff; background: var(--danger); color: #fff; font-size: 15px; font-weight: 800; cursor: pointer; box-shadow: 0 3px 14px rgba(0,0,0,.5); white-space: nowrap; font-variant-numeric: tabular-nums; }
   #recBtn.on { background: #16181d; border-color: var(--danger); animation: recPulse 1.2s ease-in-out infinite; }
@@ -314,7 +317,7 @@ try { if (localStorage.getItem(MODE_KEY) === 'north') mode = 'north'; } catch {}
 
 function renderMode() {
   document.querySelectorAll('#modeBar [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  $('recentre').classList.toggle('away', !follow);
+  $('recentre').classList.toggle('on', follow);   // glows while the map is following you
 }
 function setFollow(on) {
   if (follow === on) return;
