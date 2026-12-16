@@ -259,7 +259,20 @@ try {
     for (let i = 0; i < d.length; i += 4) if (d[i + 3] >= 40 && d[i + 2] > 200 && d[i] < 215 && d[i + 3] < 200) { n++; sx += (i / 4) % c.width; }
     return { n, x: n ? Math.round(sx / n / c.width * 1000) / 1000 : null, trim: navTrim, big: navBanner && navBanner.big, bottom: navBanner && navBanner.bottom, paneH: $('camPane').clientHeight }; })()`);
   const b1 = await bandAt();
+  // arrows lying inside the band, gliding forward
+  const glide = () => ev(`(() => { const c = $('ar'), y0 = Math.round(c.height * 0.55), hh = Math.round(c.height * 0.31), d = c.getContext('2d').getImageData(0, y0, c.width, hh).data; let o = '', n = 0, sx = 0;
+    for (let i = 0; i < d.length; i += 4) { const w = d[i] > 225 && d[i + 1] > 225 && d[i + 3] > 150; if (w) { n++; sx += (i / 4) % c.width; } if (i % 16 === 0) o += w ? 1 : 0; }
+    return { n, x: n ? Math.round(sx / n / c.width * 1000) / 1000 : null, o }; })()`);
+  const gl1 = await glide(); await sleep(160); const gl2 = await glide();
+  let glMoved = 0; for (let i = 0; i < gl1.o.length; i++) if (gl1.o[i] !== gl2.o[i]) glMoved++;
+  check('white arrows lie inside the band on the road and glide forward', gl1.n > 1500 && Math.abs(gl1.x - 0.5) < 0.1 && glMoved > 150, { whitePixels: gl1.n, centre: gl1.x, changedPoints: glMoved });
   check('the band starts under the car: centred at the bottom of the camera picture', b1.n > 300 && Math.abs(b1.x - 0.5) < 0.08, b1);
+  const under = await ev(`(() => { const c = $('ar'), k = c.height / $('camPane').clientHeight, y0 = Math.round((navBanner.bottom - 64 - 6 - 2) * k), bandLike = (d, i) => d[i + 3] >= 40 && d[i + 2] > 200 && d[i] < 215 && d[i + 3] < 200;
+    // the strip of big arrows: its dark backdrop must be the only thing behind the arrows (no road band, no standing chevrons)
+    const top = Math.round((navBanner.bottom - 70) * k), d = c.getContext('2d').getImageData(0, top, c.width, Math.round(66 * k)).data; let band = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 40 && d[i + 3] < 100 && d[i + 2] > 150 && d[i] < 120) band++;
+    const edge = c.getContext('2d').getImageData(0, 0, Math.round(8 * k), Math.round(navBanner.bottom * k)).data; let side = 0; for (let i = 3; i < edge.length; i += 4) if (edge[i] > 20) side++;
+    return { bandLikeBehindStrip: band, drawnBesideTheBoard: side }; })()`);
+  check('nothing drawn on the road shows beside or behind the board and its arrows', under.drawnBesideTheBoard === 0, under);
   check('camera on: big turn arrows run under the banner, in the upper part of the picture', b1.big && b1.bottom < b1.paneH * 0.75, { bottom: b1.bottom, paneHeight: b1.paneH });
   // dragging the camera picture moves the band (to allow for how the phone sits in its holder)
   const cp = await ev(`(r => ({ x: r.left + r.width / 2, y: r.top + r.height * 0.85 }))($('camPane').getBoundingClientRect())`);

@@ -267,11 +267,18 @@ let bandSince = 0;           // when the band was first drawn on screen (for the
 function navDraw(ctx, x, y, w, h, top) {
   if (!nav) return;
   ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
-  if (!nav.arrived && nav.live && shown && shownCourse != null && facing === 'environment' && camLive() && Math.abs(camPitch) < 0.7) navDrawRoad(ctx, x, y, w, h);
+  if (!nav.arrived && nav.live && shown && shownCourse != null && facing === 'environment' && camLive() && Math.abs(camPitch) < 0.7) {
+    // Nothing drawn on the road may show through the board or the big arrow strip under it: the road
+    // layer is cut off just below them (their height is taken from the frame before).
+    const cutY = y + (navBanner && navBanner.bottom ? navBanner.bottom + 3 : top);
+    ctx.save(); ctx.beginPath(); ctx.rect(x, cutY, w, Math.max(0, y + h - cutY)); ctx.clip();
+    navDrawRoad(ctx, x, y, w, h, cutY);
+    ctx.restore();
+  }
   navDrawBanner(ctx, x, y, w, h, top);
   ctx.restore();
 }
-function navDrawRoad(ctx, x, y, w, h) {
+function navDrawRoad(ctx, x, y, w, h, cutY) {
   const f = camF(w, h), cx = x + w / 2, cy = y + h / 2;
   if (!f) return;
   const pitch = camPitch + navTrim.pitch, sinP = Math.sin(pitch), cosP = Math.cos(pitch);
@@ -345,6 +352,27 @@ function navDrawRoad(ctx, x, y, w, h) {
     for (const E of [L, R]) { if (E.length < 2) continue; ctx.beginPath(); E.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
     ctx.restore();
 
+    // -- arrows lying on the road inside the band, gliding forward along it: the way to drive --
+    {
+      const cum = [0]; for (let i = 1; i < samples.length; i++) cum.push(cum[i - 1] + Math.hypot(samples[i][0] - samples[i - 1][0], samples[i][1] - samples[i - 1][1]));
+      const len = Math.min(cum[cum.length - 1], 75), GAP = 7, LONG = 1.9, THICK = 0.75, WIDE = BAND_HALF * 0.6;
+      const ph = (performance.now() / 1000 * 9) % GAP;      // they glide at 9 metres a second
+      let j = 1;
+      ctx.save(); ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(40,130,255,.9)'; ctx.shadowBlur = 5 * sc;
+      for (let s = ph; s < len - 1; s += GAP) {
+        while (j < cum.length - 1 && cum[j] < s) j++;
+        const a = samples[j - 1], b = samples[j], L = cum[j] - cum[j - 1] || 1, u = (s - cum[j - 1]) / L;
+        const px = a[0] + (b[0] - a[0]) * u, pz = a[1] + (b[1] - a[1]) * u, tx = (b[0] - a[0]) / L, tz = (b[1] - a[1]) / L;
+        // a flat "^" on the road: (tz, -tx) is to the right of the way the band runs
+        const pt = (side, fwd) => proj(px + tz * WIDE * side + tx * fwd, -CAM_HEIGHT, pz - tx * WIDE * side + tz * fwd);
+        const P = [pt(-1, -LONG / 2), pt(0, LONG / 2), pt(1, -LONG / 2), pt(1, -LONG / 2 - THICK), pt(0, LONG / 2 - THICK), pt(-1, -LONG / 2 - THICK)];
+        if (P.some(p => !p) || Math.abs(P[1][1] - P[4][1]) < 1.2) continue;   // behind the camera, or too far to be more than a line
+        ctx.globalAlpha = 0.9 * smooth(s / 3) * smooth((len - s) / 8);
+        ctx.beginPath(); P.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // the ring at the end of the band, lying on the road: a bright dot with ripples around it
     const tip = samples[samples.length - 1], c = marked && L.length === samples.length ? proj(tip[0], -CAM_HEIGHT, tip[1]) : null;
     if (c) {
@@ -373,8 +401,9 @@ function navDrawRoad(ctx, x, y, w, h) {
       const l = at(d), l2 = at(d + 2);
       let tx = l2[0] - l[0], tz = l2[1] - l[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
       // (tz, -tx) points to the right of the route; the chevrons stand 2.5 m to the other side of the turn
-      const p = proj(l[0] - dir * tz * 2.5, -CAM_HEIGHT + 2.7, l[1] + dir * tx * 2.5); if (!p) continue;
-      const size = Math.min(f * 4.4 / p[2], h * 0.36); if (size < 5) continue;   // too far to see yet
+      const p = proj(l[0] - dir * tz * 2.5, -CAM_HEIGHT + 2.2, l[1] + dir * tx * 2.5); if (!p) continue;
+      const size = Math.min(f * 4.4 / p[2], h * 0.2); if (size < 5) continue;   // too far to see yet
+      if (p[1] - size * 0.62 < cutY) continue;   // it would poke up behind the board: leave it out
       const lit = 1 - Math.min(1, Math.abs(((k - wave + 15) % 10) - 0.5) / 2.5);   // a light running along the row
       list.push({ sx: p[0], sy: p[1], size: size * (1 + 0.22 * lit), a: (0.3 + 0.7 * lit) * smooth((d - 9) / 8) * smooth((size - 5) / 5), z: p[2] });
     }
