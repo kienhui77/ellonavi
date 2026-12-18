@@ -319,6 +319,16 @@ try {
     const sp = Math.sin(${P}), cp = Math.cos(${P}), sd = Math.sin(${D}), cd = Math.cos(${D});
     const lineX = X => { let best = null; for (let Z = 1.5; Z < 60; Z += 0.02) { const Xc = X * cd + Z * sd, Zc = -X * sd + Z * cd, zc = Zc * cp - CAM_HEIGHT * sp; if (zc < 0.8) continue; const y = ch / 2 + f * (CAM_HEIGHT * cp + Zc * sp) / zc; if (!best || Math.abs(y - yRow) < best[0]) best = [Math.abs(y - yRow), cw / 2 + f * Xc / zc]; } return best ? best[1] : null; };
     return { bandFrom: a == null ? null : a / k, bandTo: b == null ? null : b / k, lineL: lineX(${XL}), lineR: lineX(${XR}), width: cw }; })()`);
+  // every row of the camera picture: how much of what is drawn on the road lies outside the two lane lines
+  const outside = (P, D, XL, XR) => ev(`(() => { const c = $('ar'), pane = $('camPane'), cw = pane.clientWidth, ch = pane.clientHeight, k = c.width / cw, f = camF(cw, ch);
+    const sp = Math.sin(${P}), cp = Math.cos(${P}), sd = Math.sin(${D}), cd = Math.cos(${D}), horizon = ch / 2 + f * Math.tan(${P});
+    // where a line X metres to the right crosses each row
+    const rows = X => { const o = new Array(ch).fill(null); for (let Z = 1.2; Z < 400; Z *= 1.002) { const Xc = X * cd + Z * sd, Zc = -X * sd + Z * cd, zc = Zc * cp - CAM_HEIGHT * sp; if (zc < 0.8) continue; const yy = Math.round(ch / 2 + f * (CAM_HEIGHT * cp + Zc * sp) / zc); if (yy >= 0 && yy < ch) o[yy] = cw / 2 + f * Xc / zc; } return o; };
+    const Lx = rows(${XL}), Rx = rows(${XR}), y0 = Math.round(navBanner.bottom + 34), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let inside = 0, out = 0, above = 0;
+    for (let py = Math.round(y0 * k); py < c.height; py++) { const yy = Math.floor(py / k), l = Lx[yy], r = Rx[yy];
+      for (let px = 0; px < c.width; px++) { if (d[(py * c.width + px) * 4 + 3] < 60) continue; const xx = px / k;
+        if (l == null || r == null) { if (yy < horizon - 4) above++; } else if (xx < l - 3 || xx > r + 3) out++; else inside++; } }
+    return { inside, outsideTheLines: out, aboveTheRoad: above, turn: navBanner.title, bandEnds: navBanner.sub }; })()`);
   const between = r => r.bandFrom != null && r.bandFrom >= r.lineL - 3 && r.bandTo <= r.lineR + 3 && (r.bandTo - r.bandFrom) >= (r.lineR - r.lineL) * 0.6;
   const round3 = o => JSON.parse(JSON.stringify(o, (k, v) => typeof v === 'number' ? Math.round(v * 1000) / 1000 : v));
   let P = 0.05, D = 0.04, XL = -1.9, XR = 1.4;
@@ -327,12 +337,16 @@ try {
   await shot('9d-lane-tracked.jpg');
   check('lane lines are found in the camera picture: tilt, road direction and both lines', ln.conf >= 0.9 && ln.both && Math.abs(ln.pitch - P) < 0.02 && Math.abs(ln.yaw - D) < 0.02 && Math.abs(ln.xl - XL) < 0.25 && Math.abs(ln.xr - XR) < 0.25, { found: round3(ln), drawn: { pitch: P, yaw: D, xl: XL, xr: XR } });
   check('the band is laid between the two lane lines', between(br), round3(br));
+  let os = await outside(P, D, XL, XR);
+  check('nothing is drawn on the road outside the two lane lines, turn ahead or not (at most a one-in-a-thousand fringe)', os.inside > 3000 && os.outsideTheLines <= os.inside / 1000 && os.aboveTheRoad <= 30, os);
   // the car drifts in its lane and the road swings: the band must follow without letting go
   let low = 1;
   for (let i = 1; i <= 12; i++) { D -= 0.006; XL += 0.05; XR += 0.05; P += 0.002; await scene(P, D, XL, XR, true); await sleep(160); low = Math.min(low, (await laneNow()).conf); }
   await sleep(900);
   ln = await laneNow(); br = await bandRow(P, D, XL, XR);
   await shot('9d2-lane-after-drift.jpg');
+  os = await outside(P, D, XL, XR);
+  check('still nothing outside the lane lines after the car has drifted', os.inside > 3000 && os.outsideTheLines <= os.inside / 1000 && os.aboveTheRoad <= 30, os);
   check('it keeps following as the car drifts in the lane and the road swings', low >= 0.8 && ln.conf >= 0.9 && Math.abs(ln.pitch - P) < 0.02 && Math.abs(ln.yaw - D) < 0.02 && Math.abs(ln.xl - XL) < 0.25 && Math.abs(ln.xr - XR) < 0.25 && between(br), { lowestConfidence: low, found: round3(ln), drawn: round3({ pitch: P, yaw: D, xl: XL, xr: XR }), band: round3(br) });
   // no paint on the road: it must let go and fall back to placing the band from GPS, not invent lines
   await scene(P, D, XL, XR, false); for (let i = 0; i < 40; i++) { await sleep(250); if ((await laneNow()).conf === 0) break; } await sleep(600);

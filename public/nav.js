@@ -315,15 +315,28 @@ function navDrawRoad(ctx, x, y, w, h, cutY) {
     if (tl > 0.05) { l[0] -= tz / tl * x0; l[1] += tx / tl * x0; } else l[0] -= x0;
     return l;
   };
+  // With the lane lines in view the band is drawn from the lines themselves, not from the route: straight up
+  // the middle of the lane, as far as the lines can be trusted. lanePt(X, d) is the spot X metres to the
+  // right of the camera (measured across the road) and d metres along the road, as the lines show it.
+  const sinY = Math.sin(lane.yaw), cosY = Math.cos(lane.yaw), laneMid = (lane.xl + lane.xr) / 2, LANE_REACH = 60;
+  const lanePt = (X, d) => [X * cosY + d * sinY, -X * sinY + d * cosY];
 
   // -- the blue band: see-through, soft at the edges, from under the car to just past the next turn,
   //    where it ends in a glowing ring on the road --
   const turnM = navNextMan(along, 8);
   const turnAhead = turnM && (turnM.side !== 'straight' || turnM.type === 'arrive') ? turnM.at - along : null;
-  const reach = Math.min(150, nav.total - along, turnAhead != null ? Math.max(6, turnAhead + (turnM.type === 'arrive' ? 0 : 18)) : Infinity);
-  const marked = reach < 150;   // the band stops at a turn or at the destination, not just out of sight
+  const reachGps = Math.min(150, nav.total - along, turnAhead != null ? Math.max(6, turnAhead + (turnM.type === 'arrive' ? 0 : 18)) : Infinity);
+  // Following the lane lines, the band ends AT a turn (it does not bend away across the lines), and it is
+  // not drawn further ahead than the lines can be trusted.
+  const reachLane = Math.min(LANE_REACH, nav.total - along, turnAhead != null ? Math.max(6, turnAhead) : Infinity);
+  const reach = reachGps + (reachLane - reachGps) * lock;
+  const marked = lock > 0.5 ? reachLane < LANE_REACH : reachGps < 150;   // the band stops at a turn or at the destination, not just out of sight
   let samples = [];
-  for (let d = 3; ; d += d < 30 ? 2 : 4) { const dd = Math.min(d, reach), l = at(dd); if (samples.length && l[1] < 1) break; samples.push(l); if (dd >= reach) break; }
+  for (let d = 3; ; d += d < 30 ? 2 : 4) {
+    const dd = Math.min(d, reach); let l = at(dd);
+    if (lock) { const g = lanePt(laneMid, dd); l = [l[0] + (g[0] - l[0]) * lock, l[1] + (g[1] - l[1]) * lock]; }
+    if (samples.length && l[1] < 1) break; samples.push(l); if (dd >= reach) break;
+  }
   // round off the corners: a route turns at a sharp point, a car does not
   for (let pass = 0; pass < 4; pass++) samples = samples.map((p, i) => i === 0 || i === samples.length - 1 ? p
     : [(samples[i - 1][0] + 2 * p[0] + samples[i + 1][0]) / 4, (samples[i - 1][1] + 2 * p[1] + samples[i + 1][1]) / 4]);
@@ -353,6 +366,17 @@ function navDrawRoad(ctx, x, y, w, h, cutY) {
       for (let i = R.length - 1; i >= 0; i--) ctx.lineTo(R[i][0] - OFF / sc, R[i][1]);
       ctx.closePath(); ctx.fill(); ctx.restore();
     };
+    // Following the lane lines, nothing is drawn outside them: everything on the road is cut off at the two lines.
+    ctx.save();
+    if (lock > 0.5) {
+      const row = X => [2.5, 5, 150].map(d => { const g = lanePt(X, d); return proj(g[0], -CAM_HEIGHT, g[1]); });
+      const A = row(lane.xl + 0.08), B = row(lane.xr - 0.08);   // just inside the paint
+      if (A.every(Boolean) && B.every(Boolean) && A[0][1] > A[1][1] + 1 && B[0][1] > B[1][1] + 1) {
+        // each line is carried on downwards past the bottom of the picture
+        const down = (p, q) => { const yb = y + h + 40, u = (yb - q[1]) / (p[1] - q[1]); return [q[0] + (p[0] - q[0]) * u, yb]; };
+        ctx.beginPath(); [down(A[0], A[1]), A[0], A[2], B[2], B[0], down(B[0], B[1])].forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.clip();
+      }
+    }
     const [L, R] = edges(bandHalf), [Lc, Rc] = edges(bandHalf * 0.5);
     soft(L, R, 'rgba(64,156,255,.46)', 7);          // the band: blue, see-through
     soft(Lc, Rc, 'rgba(190,226,255,.26)', 6);       // a lighter middle, as if lit from within
@@ -385,7 +409,7 @@ function navDrawRoad(ctx, x, y, w, h, cutY) {
     const tip = samples[samples.length - 1], c = marked && L.length === samples.length ? proj(tip[0], -CAM_HEIGHT, tip[1]) : null;
     if (c) {
       const up = proj(tip[0], -CAM_HEIGHT, tip[1] + 0.5), dn = proj(tip[0], -CAM_HEIGHT, Math.max(1.2, tip[1] - 0.5));
-      const mx = Math.max(14, f / c[2]), my = Math.max(mx * 0.28, up && dn ? Math.abs(dn[1] - up[1]) : 0);   // pixels per metre across and along the road
+      const mx = lock > 0.5 ? Math.max(3, Math.min(Math.max(14, f / c[2]), f / c[2] * bandHalf / 1.2)) : Math.max(14, f / c[2]), my = Math.max(mx * 0.28, up && dn ? Math.abs(dn[1] - up[1]) : 0);   // pixels per metre across and along the road
       const beat = 0.5 + 0.5 * Math.sin(performance.now() / 320);
       ctx.save(); ctx.shadowColor = 'rgba(90,175,255,.95)'; ctx.shadowBlur = 8 * sc; ctx.lineCap = 'round';
       ctx.fillStyle = 'rgba(240,248,255,.95)'; ctx.beginPath(); ctx.ellipse(c[0], c[1], mx * 0.24, my * 0.24, 0, 0, 7); ctx.fill();
@@ -396,6 +420,7 @@ function navDrawRoad(ctx, x, y, w, h, cutY) {
       }
       ctx.restore();
     }
+    ctx.restore();
   }
   // (No arrows stand over the road at the turn: the user found them in the way. The turn is shown by the
   //  strip of running arrows at the very top and by the band itself bending.)
