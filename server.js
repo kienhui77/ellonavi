@@ -19,15 +19,18 @@ const TYPES = {
   '.ico': 'image/x-icon',
 };
 
-// The page and its guidance code (nav.js) go out as ONE document. The hosting company hands out the files in
-// public/ by itself and tells phones to keep them for a week, so a nav.js loaded on its own stayed old on
-// the phone after an update while the page was new. The page itself is never kept, so now nothing can be stale.
-const INDEX = path.join(ROOT, 'index.html'), NAVJS = path.join(ROOT, 'nav.js'), TAG = '<script src="nav.js"></script>';
+// The page and its own script files (lane.js, nav.js) go out as ONE document. The hosting company hands out
+// the files in public/ by itself and tells phones to keep them for a week, so a script loaded on its own
+// stayed old on the phone after an update while the page was new. The page itself is never kept, so now
+// nothing can be stale.
+const INDEX = path.join(ROOT, 'index.html');
 function readFile(file, cb) {
   if (file !== INDEX) return fs.readFile(file, cb);
   fs.readFile(INDEX, 'utf8', (err, html) => {
     if (err) return cb(err);
-    fs.readFile(NAVJS, 'utf8', (err2, js) => cb(null, Buffer.from(err2 ? html : html.replace(TAG, () => '<script>\n' + js + '\n</script>'))));
+    cb(null, Buffer.from(html.replace(/<script src="([\w-]+\.js)"><\/script>/g, (tag, name) => {
+      try { return '<script>\n' + fs.readFileSync(path.join(ROOT, name), 'utf8') + '\n</script>'; } catch { return tag; }
+    })));
   });
 }
 

@@ -281,26 +281,34 @@ function navDraw(ctx, x, y, w, h, top) {
 function navDrawRoad(ctx, x, y, w, h, cutY) {
   const f = camF(w, h), cx = x + w / 2, cy = y + h / 2;
   if (!f) return;
-  const pitch = camPitch + navTrim.pitch, sinP = Math.sin(pitch), cosP = Math.cos(pitch);
-  // a spot X metres to the right, Y metres above the camera and Z metres ahead -> where it is in the picture
-  const proj = (X, Y, Z) => { const zc = Z * cosP + Y * sinP; if (zc < 1) return null; return [cx + f * X / zc, cy - f * (Y * cosP - Z * sinP) / zc, zc]; };
   const live = nav.live, along = live.along;
   const kx = 111320 * Math.cos(rad(shown.lat)), ky = 110540;
   // Which way the camera looks. The phone's own direction of travel wobbles by a few degrees, which 60 m
   // ahead is a whole lane, so while the car drives along the route the direction of the road itself is
   // used; in a turn, where the two differ, it goes back to the direction of travel.
-  let heading = shownCourse;
+  let heading = shownCourse, road = null, lock = 0;
   if (nav.total - along > 8) {
     const a = navPointAt(along, live.seg), b = navPointAt(along + 6, a.seg);
-    const road = Math.atan2((b.lng - a.lng) * kx, (b.lat - a.lat) * ky) * 180 / Math.PI, diff = ((road - shownCourse + 540) % 360) - 180;
+    road = Math.atan2((b.lng - a.lng) * kx, (b.lat - a.lat) * ky) * 180 / Math.PI;
+    const diff = ((road - shownCourse + 540) % 360) - 180;
     heading = shownCourse + diff * (1 - smooth((Math.abs(diff) - 12) / 14));
+    // Lane tracking (lane.js): while the painted lines of the car's own lane are seen in the camera picture,
+    // they say how the camera is tilted, which way the road runs in the picture and where the lane's edges
+    // are, and the band is laid exactly between them. lock runs from 0 (not seen) to 1 (followed).
+    if (Math.abs(diff) < 25 && lane.conf > 0 && lane.vx != null) lock = smooth(lane.conf);
   }
-  const th = rad(heading) + navTrim.yaw, sinT = Math.sin(th), cosT = Math.cos(th);
+  const pitch = (camPitch + navTrim.pitch) * (1 - lock) + lane.pitch * lock, sinP = Math.sin(pitch), cosP = Math.cos(pitch);
+  // a spot X metres to the right, Y metres above the camera and Z metres ahead -> where it is in the picture
+  const proj = (X, Y, Z) => { const zc = Z * cosP + Y * sinP; if (zc < 1) return null; return [cx + f * X / zc, cy - f * (Y * cosP - Z * sinP) / zc, zc]; };
+  let th = rad(heading) + navTrim.yaw;
+  if (lock) { const want = rad(road) - lane.yaw; th += Math.atan2(Math.sin(want - th), Math.cos(want - th)) * lock; }
+  const sinT = Math.sin(th), cosT = Math.cos(th);
   const local = p => { const e = (p.lng - shown.lng) * kx, n = (p.lat - shown.lat) * ky; return [e * cosT - n * sinT, e * sinT + n * cosT]; };
   // The route runs down the middle of the road and the position is never exact, so the band is the route
-  // moved sideways until it passes under the car: it stays in the car's own lane, parallel to the road,
-  // all the way to the turn.
-  const x0 = clamp(live.qx * cosT - live.qy * sinT, -9, 9);
+  // moved sideways: under the car when the lane lines are not seen, into the middle of the lane when they are.
+  // It stays parallel to the road all the way to the turn.
+  const x0 = clamp(live.qx * cosT - live.qy * sinT, -9, 9) - lock * (lane.xl + lane.xr) / 2;
+  const bandHalf = BAND_HALF * (1 - lock) + clamp((lane.xr - lane.xl) / 2 - 0.3, 0.7, 2.2) * lock;   // inside the lines, leaving the paint itself in view
   const at = d => {
     const p = navPointAt(along + d, live.seg), l = local(p), l2 = local(navPointAt(along + d + 2, p.seg));
     let tx = l2[0] - l[0], tz = l2[1] - l[1]; const tl = Math.hypot(tx, tz);
@@ -329,7 +337,7 @@ function navDrawRoad(ctx, x, y, w, h, cutY) {
         const l = proj(samples[i][0] - tz * half, -CAM_HEIGHT, samples[i][1] + tx * half), r = proj(samples[i][0] + tz * half, -CAM_HEIGHT, samples[i][1] - tx * half);
         if (!l || !r) { if (L.length) break; continue; }
         // Far away the band would shrink to a hair: keep it a ribbon thick enough to see.
-        const dx = r[0] - l[0], dy = r[1] - l[1], len = Math.hypot(dx, dy), min = thin * (half / BAND_HALF);
+        const dx = r[0] - l[0], dy = r[1] - l[1], len = Math.hypot(dx, dy), min = thin * (half / bandHalf);
         if (len < min) { const ux = len > 0.01 ? dx / len : 0, uy = len > 0.01 ? dy / len : 1, mx = (l[0] + r[0]) / 2, my = (l[1] + r[1]) / 2; l[0] = mx - ux * min / 2; l[1] = my - uy * min / 2; r[0] = mx + ux * min / 2; r[1] = my + uy * min / 2; }
         L.push(l); R.push(r);
       }
@@ -345,17 +353,17 @@ function navDrawRoad(ctx, x, y, w, h, cutY) {
       for (let i = R.length - 1; i >= 0; i--) ctx.lineTo(R[i][0] - OFF / sc, R[i][1]);
       ctx.closePath(); ctx.fill(); ctx.restore();
     };
-    const [L, R] = edges(BAND_HALF), [Lc, Rc] = edges(BAND_HALF * 0.5);
+    const [L, R] = edges(bandHalf), [Lc, Rc] = edges(bandHalf * 0.5);
     soft(L, R, 'rgba(64,156,255,.46)', 7);          // the band: blue, see-through
     soft(Lc, Rc, 'rgba(190,226,255,.26)', 6);       // a lighter middle, as if lit from within
-    ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = 1.3; ctx.strokeStyle = 'rgba(214,236,255,.42)'; ctx.shadowColor = 'rgba(120,190,255,.9)'; ctx.shadowBlur = 6 * sc;
+    ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = 1.3 + 0.9 * lock; ctx.strokeStyle = 'rgba(214,236,255,' + (0.42 + 0.45 * lock) + ')'; ctx.shadowColor = 'rgba(120,190,255,.9)'; ctx.shadowBlur = 6 * sc;
     for (const E of [L, R]) { if (E.length < 2) continue; ctx.beginPath(); E.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
     ctx.restore();
 
     // -- arrows lying on the road inside the band, gliding forward along it: the way to drive --
     {
       const cum = [0]; for (let i = 1; i < samples.length; i++) cum.push(cum[i - 1] + Math.hypot(samples[i][0] - samples[i - 1][0], samples[i][1] - samples[i - 1][1]));
-      const len = Math.min(cum[cum.length - 1], 75), GAP = 7, LONG = 1.9, THICK = 0.75, WIDE = BAND_HALF * 0.6;
+      const len = Math.min(cum[cum.length - 1], 75), GAP = 7, LONG = 1.9, THICK = 0.75, WIDE = bandHalf * 0.55;
       const ph = (performance.now() / 1000 * 9) % GAP;      // they glide at 9 metres a second
       let j = 1;
       ctx.save(); ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(40,130,255,.9)'; ctx.shadowBlur = 5 * sc;
@@ -487,53 +495,59 @@ function navDrawBanner(ctx, x, y, w, h, top) {
   const eta = nav.arrived ? '' : fmtEta(nav.remainSec);
   const left = nav.arrived ? '' : fmtDist(nav.total - along) + ' \u00b7 ' + fmtMins(nav.remainSec);
   navBanner = { remind, arrows, title, sub, eta, left, ahead };
-  const bw = Math.min(w - 16, 380), bh = 64, bx = x + (w - bw) / 2, by = y + top, tile = arrows ? 64 : 54, font = 'system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillStyle = remind ? 'rgba(24,92,214,.94)' : 'rgba(10,12,16,.78)'; recBox(ctx, bx, by, bw, bh, 16); ctx.fill();
-  if (remind && now - m.remindAt < 2600) {
-    const t = (now - m.remindAt) / 2600;
-    ctx.save(); ctx.globalAlpha = (1 - t) * (0.55 + 0.45 * Math.cos(t * 24)); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
-    recBox(ctx, bx + 1.5, by + 1.5, bw - 3, bh - 3, 15); ctx.stroke(); ctx.restore();
-  }
-  ctx.fillStyle = remind ? 'rgba(6,30,92,.9)' : '#1f6feb'; recBox(ctx, bx + 6, by + 6, tile, bh - 12, 11); ctx.fill();
+  const bw = Math.min(w - 16, 420), bx = x + (w - bw) / 2, font = 'system-ui, -apple-system, Segoe UI, sans-serif';
+  const tr = ctx.getTransform(), px = Math.hypot(tr.a, tr.b) || 1;   // shadows are counted in real pixels
+  let by = y + top;
+  // 1. The turn arrows, at the very top of the screen: a slim strip of chevrons streaming the way to turn.
+  //    They come in small and faint at one end and grow and brighten as they run to the other, one step
+  //    every 0.4 seconds. Only a faint tint lies behind them, so the view stays open.
   if (arrows) {
-    const dir = m.side === 'left' ? -1 : 1, wave = (now / 170) % 4;
-    for (let i = 0; i < 3; i++) {
-      const lit = 1 - Math.min(1, Math.abs(((i - wave + 8) % 4) - 0.5) / 1.4);
-      navChevron(ctx, bx + 6 + tile / 2 + dir * (i - 1) * 16, by + bh / 2, 26, dir > 0 ? 0 : Math.PI, 0.4 + 0.6 * lit);
-    }
-  } else navIcon(ctx, bx + 6 + tile / 2, by + bh / 2, m, 1.5);
-  const fit = (t, max) => { if (ctx.measureText(t).width <= max) return t; while (t.length > 1 && ctx.measureText(t + '\u2026').width > max) t = t.slice(0, -1); return t + '\u2026'; };
-  const tx = bx + tile + 16;
-  // on the right: the arrival time, and under it the distance and time left
-  ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
-  let rw = 0;
-  if (eta) {
-    const t = 'Arrive ' + eta;
-    ctx.font = '700 13px ' + font; ctx.fillStyle = '#fff'; rw = ctx.measureText(t).width; ctx.fillText(t, bx + bw - 10, by + 16);
-    ctx.font = '600 11.5px ' + font; ctx.fillStyle = remind ? '#d6e6ff' : '#c9d6ea'; rw = Math.max(rw, ctx.measureText(left).width); ctx.fillText(left, bx + bw - 10, by + 32);
-  }
-  ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = '800 ' + (remind ? 24 : 21) + 'px ' + font;
-  ctx.fillText(fit(title, bx + bw - 16 - rw - tx), tx, by + 22);
-  ctx.font = '600 12.5px ' + font; ctx.fillStyle = '#e8effa';
-  ctx.fillText(fit(sub || '', bx + bw - 10 - tx), tx, by + 48);
-  // The big turn arrows: under the banner, in the upper part of the screen, a wide strip of large chevrons
-  // streaming the way to turn. They come in small and faint at one end and grow and brighten as they run
-  // to the other, one step every 0.4 seconds.
-  let bottom = by + bh;
-  if (arrows) {
-    const S = clamp(Math.min(bw * 0.17, h * 0.16), 34, 64), sh = Math.round(S * 1.3), sy = by + bh + 6, dir = m.side === 'left' ? -1 : 1;
-    ctx.fillStyle = 'rgba(6,30,92,.42)'; recBox(ctx, bx, sy, bw, sh, 16); ctx.fill();
-    ctx.save(); recBox(ctx, bx, sy, bw, sh, 16); ctx.clip();
+    const S = clamp(Math.min(bw * 0.12, h * 0.11), 26, 44), sh = Math.round(S * 1.12), dir = m.side === 'left' ? -1 : 1;
+    ctx.fillStyle = 'rgba(6,30,92,.2)'; recBox(ctx, bx, by, bw, sh, sh / 2); ctx.fill();
+    ctx.save(); recBox(ctx, bx, by, bw, sh, sh / 2); ctx.clip();
     const gap = S * 0.74, n = Math.ceil(bw / gap) + 1, ph = (now / 400) % 1;
     for (let i = -1; i < n; i++) {
       const u = (i + ph) * gap, t = clamp(u / bw, 0, 1);      // t: 0 where they come in, 1 where they leave
       const fade = smooth(t / 0.12) * smooth((1 - t) / 0.1);
-      navChevron(ctx, dir > 0 ? bx + u : bx + bw - u, sy + sh / 2, S * (0.7 + 0.42 * t), dir > 0 ? 0 : Math.PI, fade * (0.6 + 0.4 * t));
+      navChevron(ctx, dir > 0 ? bx + u : bx + bw - u, by + sh / 2, S * (0.6 + 0.3 * t), dir > 0 ? 0 : Math.PI, fade * (0.6 + 0.4 * t));
     }
     ctx.restore();
-    bottom = sy + sh;
+    navBanner.stripY = by - y; navBanner.stripH = sh;
+    by += sh + 4;
   }
-  navBanner.bottom = bottom - y; navBanner.big = arrows;
+  // 2. The board: slim and see-through, so it does not block the view. Two short lines: the distance and
+  //    the instruction on the left, the arrival time and what is left on the right.
+  const bh = 44, tile = 34;
+  ctx.fillStyle = remind ? 'rgba(24,92,214,.6)' : 'rgba(10,12,16,.46)'; recBox(ctx, bx, by, bw, bh, 14); ctx.fill();
+  if (remind && now - m.remindAt < 2600) {
+    const t = (now - m.remindAt) / 2600;
+    ctx.save(); ctx.globalAlpha = (1 - t) * (0.55 + 0.45 * Math.cos(t * 24)); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
+    recBox(ctx, bx + 1.25, by + 1.25, bw - 2.5, bh - 2.5, 13); ctx.stroke(); ctx.restore();
+  }
+  ctx.fillStyle = remind ? 'rgba(6,30,92,.55)' : 'rgba(31,111,235,.85)'; recBox(ctx, bx + 5, by + 5, tile, bh - 10, 9); ctx.fill();
+  if (arrows) {
+    const dir = m.side === 'left' ? -1 : 1, wave = (now / 170) % 3;
+    for (let i = 0; i < 2; i++) {
+      const lit = 1 - Math.min(1, Math.abs(((i - wave + 6) % 3) - 0.5) / 1.2);
+      navChevron(ctx, bx + 5 + tile / 2 + dir * (i - 0.5) * 11, by + bh / 2, 17, dir > 0 ? 0 : Math.PI, 0.45 + 0.55 * lit);
+    }
+  } else navIcon(ctx, bx + 5 + tile / 2, by + bh / 2, m, 1.05);
+  const fit = (t, max) => { if (ctx.measureText(t).width <= max) return t; while (t.length > 1 && ctx.measureText(t + '\u2026').width > max) t = t.slice(0, -1); return t + '\u2026'; };
+  const tx = bx + tile + 13;
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 3 * px;      // the words stay readable over a bright picture
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
+  let rw = 0;
+  if (eta) {
+    const t = 'Arrive ' + eta;
+    ctx.font = '700 12px ' + font; ctx.fillStyle = '#fff'; rw = ctx.measureText(t).width; ctx.fillText(t, bx + bw - 9, by + 14);
+    ctx.font = '600 10.5px ' + font; ctx.fillStyle = remind ? '#e2edff' : '#d5dfee'; rw = Math.max(rw, ctx.measureText(left).width); ctx.fillText(left, bx + bw - 9, by + 31);
+  }
+  ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = '800 19px ' + font;
+  ctx.fillText(fit(title, bx + bw - 16 - rw - tx), tx, by + 14.5);
+  ctx.font = '600 12px ' + font; ctx.fillStyle = '#eef3fb';
+  ctx.fillText(fit(sub || '', bx + bw - 16 - rw - tx), tx, by + 32);
+  ctx.restore();
+  navBanner.bottom = by + bh - y; navBanner.big = arrows;
 }
 // Runs every screen frame (from index.html): keeps the guidance drawn over the map, and over the camera
 // picture when the camera is on, up to date.
@@ -546,6 +560,7 @@ function navFrame(ease) {
   // make the canvas match its box, clear it, and draw in screen points from here on
   const fresh = (c, w, h) => { const W = Math.round(w * dpr), Hh = Math.round(h * dpr); if (c.width !== W || c.height !== Hh) { c.width = W; c.height = Hh; } const x = wipe(c); x.setTransform(c.width / w, 0, 0, c.height / h, 0, 0); return x; };
   if (!nav) {
+    if (lane.vx != null || lane.conf) laneReset();
     if (arDrawn) { wipe(cv); arDrawn = false; }
     if (mapArDrawn) { wipe(mv); mapArDrawn = false; }
     pane.classList.remove('banner'); navBanner = null;
@@ -555,29 +570,32 @@ function navFrame(ease) {
   // camera on: band, chevrons and the banner over the camera picture (the banner sits below the camera buttons)
   const box = $('camPane'), cw = box.clientWidth, ch = box.clientHeight;
   if (camOn && cw && ch) {
-    const btn = $('flipBtn'), top = btn.offsetHeight ? btn.offsetTop + btn.offsetHeight + 8 : 10;
+    const top = box.getBoundingClientRect().top < 1 ? Math.max(6, $('safeProbe').offsetHeight) : 6;
+    const band = !nav.arrived && nav.live && facing === 'environment' && camLive();
+    // look for the lane lines in the camera picture (lane.js paces itself)
+    if (band) laneTick(performance.now(), cw, ch, pitchRaw != null ? camPitch : 0); else if (lane.vx != null || lane.conf) laneReset();
     const cx2 = fresh(cv, cw, ch);
     navDraw(cx2, 0, 0, cw, ch, top);
-    const band = !nav.arrived && nav.live && facing === 'environment' && camLive();
     if (!band) bandSince = 0; else if (!bandSince) bandSince = performance.now();
-    if (band && !navTrim.set && performance.now() - bandSince < 9000) {
+    if (band && !navTrim.set && lane.conf < 0.5 && performance.now() - bandSince < 9000) {
       const t = 'Drag the picture to line the blue band up with your lane';
       cx2.font = '600 12px system-ui, -apple-system, Segoe UI, sans-serif'; cx2.textAlign = 'center'; cx2.textBaseline = 'middle';
       const tw = Math.min(cw - 12, cx2.measureText(t).width + 20);
-      cx2.fillStyle = 'rgba(10,12,16,.72)'; recBox(cx2, (cw - tw) / 2, ch - 30, tw, 22, 11); cx2.fill();
-      cx2.fillStyle = '#fff'; cx2.fillText(t, cw / 2, ch - 19, tw - 12);
+      const hy = (navBanner && navBanner.bottom ? navBanner.bottom : top) + 6;
+      cx2.fillStyle = 'rgba(10,12,16,.72)'; recBox(cx2, (cw - tw) / 2, hy, tw, 22, 11); cx2.fill();
+      cx2.fillStyle = '#fff'; cx2.fillText(t, cw / 2, hy + 11, tw - 12);
     }
     arDrawn = true;
-  } else if (arDrawn) { wipe(cv); arDrawn = false; }
+  } else { if (lane.vx != null || lane.conf) laneReset(); if (arDrawn) { wipe(cv); arDrawn = false; } }
   // the map: chevrons at the next turn, and the banner when there is no camera picture to carry it
   const w = pane.clientWidth, h = pane.clientHeight;
   if (!w || !h) return;
   const ctx = fresh(mv, w, h), onMap = !(camOn && cw && ch);
   navDrawMapTurn(ctx, w, h);
-  if (onMap) navDrawBanner(ctx, 0, 0, w, h, pane.getBoundingClientRect().top < 1 ? Math.max(10, $('safeProbe').offsetHeight) : 10);
+  if (onMap) navDrawBanner(ctx, 0, 0, w, h, pane.getBoundingClientRect().top < 1 ? Math.max(6, $('safeProbe').offsetHeight) : 6);
   // on a narrow screen the banner covers the map's own buttons, so they move down below it
   pane.classList.toggle('banner', onMap && !!navBanner && w < 700);
-  const drop = onMap && navBanner ? Math.round(navBanner.bottom + 8 - (pane.getBoundingClientRect().top < 1 ? Math.max(10, $('safeProbe').offsetHeight) : 10)) : 72;
+  const drop = onMap && navBanner ? Math.round(navBanner.bottom + 8 - (pane.getBoundingClientRect().top < 1 ? Math.max(10, $('safeProbe').offsetHeight) : 10)) : 52;
   if (pane._drop !== drop) { pane._drop = drop; pane.style.setProperty('--bh', drop + 'px'); }
   mapArDrawn = true;
 }

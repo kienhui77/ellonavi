@@ -75,7 +75,11 @@ try {
   let ready = false;
   for (let i = 0; i < 80 && !ready; i++) { await sleep(250); try { ready = await ev('typeof mapReady !== "undefined" && mapReady'); } catch {} }
   check('map loads', ready);
-  const one = await ev(`({ separate: !!document.querySelector('script[src*="nav.js"]'), guidance: typeof navFrame === 'function' && typeof navTrimInit === 'function' })`);
+  // how fast this PC is drawing right now: on battery or when busy the timing checks (camera flip, smooth video) are not reliable
+  const fps = await ev(`new Promise(res => { let n = 0; const t0 = performance.now(); const f = () => { n++; performance.now() - t0 < 1500 ? requestAnimationFrame(f) : res(Math.round(n / 1.5)); }; requestAnimationFrame(f); })`);
+  console.log('drawing speed', fps, 'pictures a second');
+  if (fps < 30) console.log('note: this PC is drawing slowly (' + fps + ' pictures a second; on battery or busy?). Checks that depend on timing may fail for that reason alone.');
+  const one = await ev(`({ separate: [...document.scripts].some(s => s.src && s.src.indexOf('https://unpkg.com/') !== 0), guidance: typeof navFrame === 'function' && typeof navTrimInit === 'function' && typeof laneTick === 'function' })`);
   check('the page and its guidance code arrive as one document (a phone cannot keep an old half)', !one.separate && one.guidance, one);
   check('page is a secure context (camera allowed)', await ev('isSecureContext'));
   await shot('1-start.jpg');
@@ -138,13 +142,14 @@ try {
 
   // ---- record ----
   check('warm-up recording has finished and cleaned up', await ev(`warm === null && document.querySelectorAll('canvas').length === 3`));
-  await click('#recBtn');
+  await click('#recBtn'); const recT0 = Date.now();
   await sleep(4500);
   const recBtnText = await ev('$("recBtn").textContent');
   check('record button shows a running clock', /Stop 0:0[3-6]/.test(recBtnText), recBtnText);
   await click('#flipBtn'); await sleep(1500);
   s = await state();
-  check('flip switches to the selfie camera and stays live', s.facing === 'user' && s.camLive && s.camLabel === 'Selfie camera', { facing: s.facing, live: s.camLive });
+  for (let i = 0; i < 16 && !(s.facing === 'user' && s.camLive && s.camLabel === 'Selfie camera'); i++) { await sleep(500); s = await state(); }   // a slow PC takes longer to restart the camera
+  check('flip switches to the selfie camera and stays live', s.facing === 'user' && s.camLive && s.camLabel === 'Selfie camera', { facing: s.facing, live: s.camLive, label: s.camLabel });
   await shot('3-recording-flipped.jpg');
   await click('#flipBtn'); await sleep(2500);
   s = await state();
@@ -154,7 +159,7 @@ try {
   s = await state();
   check('phone turned sideways: camera left, map right', s.cam[0] === 0 && s.mapBox[0] >= s.cam[2] - 2 && s.cam[3] === 390, { cam: s.cam, map: s.mapBox });
   await shot('4-recording-landscape.jpg');
-  await click('#recBtn');
+  await click('#recBtn'); const recSecs = (Date.now() - recT0) / 1000;
   await sleep(3000);
   const rec = await ev(`({ notice: !$('recToast').classList.contains('hidden'), note: $('recNote').textContent, screens: document.querySelectorAll('.cover:not(.hidden)').length, photosBtn: !$('recSave').classList.contains('hidden'), recBtn: $('recBtn').textContent.trim(), covers: (r => r.width * r.height / (innerWidth * innerHeight))($('recToast').getBoundingClientRect()), type: recFile && recFile.type, size: recFile && recFile.blob.size, name: recFile && recFile.name })`);
   console.log('recording', JSON.stringify(rec));
@@ -182,7 +187,7 @@ try {
   frames.frames.forEach((f, i) => { fs.writeFileSync(path.join(OUT, `frame-${i + 1}.jpg`), Buffer.from(f.img.split(',')[1], 'base64')); delete f.img; });
   console.log('frames', JSON.stringify(frames));
   check('video is a standard upright size (720x1280)', frames.w === 720 && frames.h === 1280, { w: frames.w, h: frames.h });
-  check('video length matches the recording (about 12 s)', frames.dur > 9 && frames.dur < 16, frames.dur);
+  check('video length matches how long it was left recording', Math.abs(frames.dur - recSecs) < 3.5, { video: frames.dur, recordedFor: Math.round(recSecs * 10) / 10 });
   check('camera half has a picture in every sampled frame', frames.frames.every(f => f.camHalf.sd > 8), frames.frames.map(f => f.camHalf));
   check('both halves keep changing through the video (moving picture, not a still)', frames.frames.slice(1).every(f => f.camChange > 0.5 && f.mapChange > 2), frames.frames.map(f => [f.camChange, f.mapChange]));
   check('map half has a picture in every sampled frame', frames.frames.every(f => f.mapHalf.sd > 8), frames.frames.map(f => f.mapHalf));
@@ -273,7 +278,7 @@ try {
     const edge = c.getContext('2d').getImageData(0, 0, Math.round(8 * k), Math.round(navBanner.bottom * k)).data; let side = 0; for (let i = 3; i < edge.length; i += 4) if (edge[i] > 20) side++;
     return { bandLikeBehindStrip: band, drawnBesideTheBoard: side }; })()`);
   check('nothing drawn on the road shows beside or behind the board and its arrows', under.drawnBesideTheBoard === 0, under);
-  check('camera on: big turn arrows run under the banner, in the upper part of the picture', b1.big && b1.bottom < b1.paneH * 0.75, { bottom: b1.bottom, paneHeight: b1.paneH });
+  check('camera on: the arrows and the slim board take up less than a third of the picture, at its top', b1.big && b1.bottom < b1.paneH * 0.33, { bottom: b1.bottom, paneHeight: b1.paneH });
   // dragging the camera picture moves the band (to allow for how the phone sits in its holder)
   const cp = await ev(`(r => ({ x: r.left + r.width / 2, y: r.top + r.height * 0.85 }))($('camPane').getBoundingClientRect())`);
   await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cp.x, y: cp.y, button: 'left', clickCount: 1 });
@@ -281,8 +286,52 @@ try {
   await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cp.x + 60, y: cp.y, button: 'left', clickCount: 1 });
   await sleep(400);
   const b2 = await bandAt(), kept = await ev(`localStorage.getItem('navcam-trim')`);
-  check('dragging the camera picture moves the band sideways, and that is remembered', b2.trim.set && b2.trim.yaw < -0.05 && b2.x > b1.x + 0.05 && !!kept, { before: b1.x, after: b2.x, trim: b2.trim, kept });
+  check('dragging the camera picture moves the band sideways, and that is remembered', b2.trim.set && b2.trim.yaw < -0.05 && b2.x > b1.x + 0.05 && !!kept, { before: b1.x, after: b2.x, trim: b2.trim, kept, laneLock: await ev('lane.conf') });
+  check('the lane finder does not mistake other shapes in the camera picture for lane lines', (await ev('lane.conf')) === 0, await ev('({ conf: lane.conf, looks: lane.looks })'));
   await ev(`navTrimReset()`); await sleep(300);
+
+  // ---- lane tracking: a drawn road takes the place of the camera picture ----
+  // The road is drawn with the camera tilted by P and the road running D to the right of straight ahead,
+  // with the lines of the car's lane XL and XR metres to its right, plus the outer lines of the next lanes.
+  drive.mode = 'hold'; await sleep(700);
+  const scene = (P, D, XL, XR, lines) => ev(`(() => { const vw = video.videoWidth, vh = video.videoHeight, c = window.__road || (window.__road = document.createElement('canvas')); c.width = vw; c.height = vh;
+    const x = c.getContext('2d'), f = CAM_FOCAL * Math.max(vw, vh), sp = Math.sin(${P}), cp = Math.cos(${P}), sd = Math.sin(${D}), cd = Math.cos(${D});
+    const pr = (X, Z) => { const Xc = X * cd + Z * sd, Zc = -X * sd + Z * cd, zc = Zc * cp - CAM_HEIGHT * sp; return zc < 0.8 ? null : [vw / 2 + f * Xc / zc, vh / 2 + f * (CAM_HEIGHT * cp + Zc * sp) / zc]; };
+    x.fillStyle = '#a9bccd'; x.fillRect(0, 0, vw, vh); x.fillStyle = '#66696c'; x.fillRect(0, vh / 2 + f * Math.tan(${P}), vw, vh);
+    const quad = (X, Za, Zb) => { const p = [pr(X - 0.08, Za), pr(X + 0.08, Za), pr(X + 0.08, Zb), pr(X - 0.08, Zb)]; if (p.some(q => !q)) return; x.beginPath(); p.forEach((q, i) => i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1])); x.closePath(); x.fill(); };
+    x.fillStyle = '#f2f2ee';
+    if (${lines}) { for (let Z = 2.5; Z < 90; Z += 9) { quad(${XL}, Z, Z + 4); quad(${XR}, Z, Z + 4); } for (let Z = 2.5; Z < 90; Z += 2) { quad(${XL} - 3.4, Z, Z + 2.05); quad(${XR} + 3.4, Z, Z + 2.05); } }
+    // shown in place of the camera picture too, so the test pictures show what the app was looking at
+    if (!c.parentNode) { c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1'; $('camPane').insertBefore(c, $('ar')); }
+    laneTestSrc = c; return true; })()`);
+  const laneNow = () => ev(`({ conf: lane.conf, pitch: lane.pitch, yaw: lane.yaw, xl: lane.xl, xr: lane.xr, both: lane.both, looks: lane.looks })`);
+  // where the band is on one row of the camera picture, and where the two lane lines should be on that row
+  const bandRow = (P, D, XL, XR) => ev(`(() => { const c = $('ar'), pane = $('camPane'), cw = pane.clientWidth, ch = pane.clientHeight, k = c.width / cw, f = camF(cw, ch), yRow = Math.round(ch * 0.8);
+    const d = c.getContext('2d').getImageData(0, Math.round(yRow * k), c.width, 1).data; let a = null, b = null; for (let i = 0; i < c.width; i++) { const j = i * 4; if (d[j + 3] >= 40 && d[j + 2] > 180 && d[j] < 225) { if (a == null) a = i; b = i; } }
+    const sp = Math.sin(${P}), cp = Math.cos(${P}), sd = Math.sin(${D}), cd = Math.cos(${D});
+    const lineX = X => { let best = null; for (let Z = 1.5; Z < 60; Z += 0.02) { const Xc = X * cd + Z * sd, Zc = -X * sd + Z * cd, zc = Zc * cp - CAM_HEIGHT * sp; if (zc < 0.8) continue; const y = ch / 2 + f * (CAM_HEIGHT * cp + Zc * sp) / zc; if (!best || Math.abs(y - yRow) < best[0]) best = [Math.abs(y - yRow), cw / 2 + f * Xc / zc]; } return best ? best[1] : null; };
+    return { bandFrom: a == null ? null : a / k, bandTo: b == null ? null : b / k, lineL: lineX(${XL}), lineR: lineX(${XR}), width: cw }; })()`);
+  const between = r => r.bandFrom != null && r.bandFrom >= r.lineL - 3 && r.bandTo <= r.lineR + 3 && (r.bandTo - r.bandFrom) >= (r.lineR - r.lineL) * 0.6;
+  const round3 = o => JSON.parse(JSON.stringify(o, (k, v) => typeof v === 'number' ? Math.round(v * 1000) / 1000 : v));
+  let P = 0.05, D = 0.04, XL = -1.9, XR = 1.4;
+  await scene(P, D, XL, XR, true); await sleep(2200);
+  let ln = await laneNow(), br = await bandRow(P, D, XL, XR);
+  await shot('9d-lane-tracked.jpg');
+  check('lane lines are found in the camera picture: tilt, road direction and both lines', ln.conf >= 0.9 && ln.both && Math.abs(ln.pitch - P) < 0.02 && Math.abs(ln.yaw - D) < 0.02 && Math.abs(ln.xl - XL) < 0.25 && Math.abs(ln.xr - XR) < 0.25, { found: round3(ln), drawn: { pitch: P, yaw: D, xl: XL, xr: XR } });
+  check('the band is laid between the two lane lines', between(br), round3(br));
+  // the car drifts in its lane and the road swings: the band must follow without letting go
+  let low = 1;
+  for (let i = 1; i <= 12; i++) { D -= 0.006; XL += 0.05; XR += 0.05; P += 0.002; await scene(P, D, XL, XR, true); await sleep(160); low = Math.min(low, (await laneNow()).conf); }
+  await sleep(900);
+  ln = await laneNow(); br = await bandRow(P, D, XL, XR);
+  await shot('9d2-lane-after-drift.jpg');
+  check('it keeps following as the car drifts in the lane and the road swings', low >= 0.8 && ln.conf >= 0.9 && Math.abs(ln.pitch - P) < 0.02 && Math.abs(ln.yaw - D) < 0.02 && Math.abs(ln.xl - XL) < 0.25 && Math.abs(ln.xr - XR) < 0.25 && between(br), { lowestConfidence: low, found: round3(ln), drawn: round3({ pitch: P, yaw: D, xl: XL, xr: XR }), band: round3(br) });
+  // no paint on the road: it must let go and fall back to placing the band from GPS, not invent lines
+  await scene(P, D, XL, XR, false); for (let i = 0; i < 40; i++) { await sleep(250); if ((await laneNow()).conf === 0) break; } await sleep(600);
+  ln = await laneNow(); const b3 = await bandAt();
+  await shot('9e-lane-no-lines.jpg');
+  check('with no lines on the road it lets go and the band is still drawn from GPS', ln.conf === 0 && b3.n > 300, { confidence: ln.conf, band: b3.n, centre: b3.x });
+  await ev(`laneTestSrc = null; window.__road.remove(); 0`); drive.mode = 'route'; await sleep(400);
   check('white turn arrow is drawn on the map at the next turn', a1.turnOnMap === 2, a1.turnOnMap);
   await shot('9-guidance-before-turn.jpg');
 
@@ -311,7 +360,7 @@ try {
   check('Camera button turns the camera off again: full-screen map, camera released', !s.camOn && !s.camShown && s.mapBox.join() === '0,0,390,844' && await ev('camStream === null') && arOff.any === 0, { map: s.mapBox, left: arOff.any });
   const mapAr = () => ev(`(() => { const c = $('mapAr'), k = c.width / $('mapPane').clientWidth, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, top = Math.round(90 * k); let blue = 0, dark = 0, low = 0, any = 0;
     for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) { const i = (y * c.width + x) * 4; if (d[i + 3] < 40) continue; any++;
-      if (y < top) { if (d[i + 2] > 170 && d[i] < 90 && d[i + 3] > 200) blue++; else if (d[i] < 40 && d[i + 2] < 50 && d[i + 3] > 150) dark++; }
+      if (y < top) { if (d[i + 2] > 170 && d[i] < 90 && d[i + 3] > 120) blue++; else if (d[i] < 40 && d[i + 2] < 50 && d[i + 3] > 100) dark++; }
       else if (d[i] > 215 && d[i + 1] > 225 && d[i + 2] > 235) low++; }
     return { w: c.width, h: c.height, any, blue, dark, low, banner: navBanner, shifted: $('mapPane').classList.contains('banner'), speedTop: Math.round($('speed').getBoundingClientRect().top) }; })()`);
   // drive on to the next left or right turn, noting from how far away the reminder is on
@@ -334,11 +383,11 @@ try {
   check('the turn reminder starts early: blue banner with chevrons well before the turn', near && early >= 200 && !missed, { firstSeenMetresBefore: early, startsAt: near && near.lim, missed });
   check('far from a turn the banner is plain (dark), near a turn it is blue', (!far || (far.shot.dark > 20000 && far.shot.blue < 15000)) && m1.blue > 20000, { far: far && { dark: far.shot.dark, blue: far.shot.blue }, nearBlue: m1.blue });
   check('arrival time is shown with the distance and time left', near && /^\d{1,2}:\d{2}/.test(near.eta) && /(km|m) . \d+ (min|h)/.test(near.left), near && { arrive: near.eta, left: near.left });
-  check('camera off: the banner and the big turn arrows are at the top of the map, and the map buttons sit below them', m1.shifted && m1.banner && m1.banner.big && m1.banner.bottom > 120 && m1.speedTop >= m1.banner.bottom, { shifted: m1.shifted, arrowsBottom: m1.banner && m1.banner.bottom, speedTop: m1.speedTop });
-  const strip = () => ev(`(() => { const c = $('mapAr'), k = c.width / $('mapPane').clientWidth, y0 = Math.round((navBanner.bottom - 70) * k), d = c.getContext('2d').getImageData(0, y0, c.width, Math.round(60 * k)).data, o = []; for (let i = 0; i < d.length; i += 16) o.push(d[i] > 200 && d[i + 3] > 200 ? 1 : 0); return o.join(''); })()`);
+  check('camera off: the turn arrows are at the very top, the slim board under them, and the map buttons below both', m1.shifted && m1.banner && m1.banner.big && m1.banner.stripY <= 12 && m1.banner.bottom > 80 && m1.banner.bottom < 125 && m1.speedTop >= m1.banner.bottom, { shifted: m1.shifted, arrowsBottom: m1.banner && m1.banner.bottom, speedTop: m1.speedTop });
+  const strip = () => ev(`(() => { const c = $('mapAr'), k = c.width / $('mapPane').clientWidth, y0 = Math.round(navBanner.stripY * k), d = c.getContext('2d').getImageData(0, y0, c.width, Math.round(navBanner.stripH * k)).data, o = []; for (let i = 0; i < d.length; i += 16) o.push(d[i] > 200 && d[i + 3] > 200 ? 1 : 0); return o.join(''); })()`);
   const s1 = await strip(); await sleep(170); const s2 = await strip();
   let moved = 0, lit = 0; for (let i = 0; i < s1.length; i++) { if (s1[i] === '1') lit++; if (s1[i] !== s2[i]) moved++; }
-  check('the big turn arrows are large and moving', lit > 800 && moved > 300, { brightPoints: lit, changedPoints: moved });
+  check('the turn arrows at the top are moving', lit > 400 && moved > 150, { brightPoints: lit, changedPoints: moved });
   check('chevrons stand over the map at the next turn', m1.low > 400, { whitePixels: m1.low });
   // record with the camera off: the video is the full-screen map with the banner
   await click('#recBtn'); await sleep(5000);
@@ -356,16 +405,16 @@ try {
     const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = recFile.url;
     await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('video will not load')); });
     const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const x = c.getContext('2d', { willReadFrequently: true });
-    const grab = async at => { v.currentTime = at; await Promise.race([new Promise(r => { v.onseeked = r; }), new Promise(r => setTimeout(r, 4000))]); x.drawImage(v, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
-    const a = await grab(1.2), img = c.toDataURL('image/jpeg', 0.8); let blue = 0, sum = 0, sq = 0, n = 0;
+    const grab = async at => { v.currentTime = at; await Promise.race([new Promise(r => { v.onseeked = r; }), new Promise(r => setTimeout(r, 4000))]); for (let i = 0; i < 30 && v.readyState < 2; i++) await new Promise(r => setTimeout(r, 200)); x.drawImage(v, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };   // waits until the picture at that moment has really been read
+    const a = await grab(1.2), ready = v.readyState, img = c.toDataURL('image/jpeg', 0.8); let blue = 0, sum = 0, sq = 0, n = 0;
     const topRows = Math.floor(c.height * 0.12);
-    for (let i = 0; i < topRows * c.width * 4; i += 4) if (a[i + 2] > 150 && a[i] < 80 && a[i + 1] < 140) blue++;
+    for (let i = 0; i < topRows * c.width * 4; i += 4) if (a[i + 2] > 140 && a[i + 2] - a[i] > 55) blue++;
     for (let i = Math.floor(c.height * 0.3) * c.width * 4; i < a.length; i += 64) { const l = (a[i] + a[i + 1] + a[i + 2]) / 3; sum += l; sq += l * l; n++; }
     const b = await grab(3.6); let diff = 0, k = 0; for (let i = 0; i < a.length; i += 64) { diff += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); k += 3; }
-    return { w: c.width, h: c.height, dur: v.duration, blue, sd: Math.round(Math.sqrt(sq / n - (sum / n) ** 2)), change: Math.round(diff / k * 10) / 10, img }; })()`);
+    return { w: c.width, h: c.height, dur: v.duration, ready, blue, sd: Math.round(Math.sqrt(sq / n - (sum / n) ** 2)), change: Math.round(diff / k * 10) / 10, img }; })()`);
   fs.writeFileSync(path.join(OUT, 'frame-map-only.jpg'), Buffer.from(g2.img.split(',')[1], 'base64')); delete g2.img;
   console.log('map-only recording', JSON.stringify(g2));
-  check('recording with the camera off films the full-screen map with the banner', g2.w === 720 && g2.h === 1280 && g2.dur > 3.5 && g2.blue > 30000 && g2.sd > 8 && g2.change > 2, g2);
+  check('recording with the camera off films the full-screen map with the banner', g2.w === 720 && g2.h === 1280 && g2.dur > 3.5 && g2.blue > 12000 && g2.sd > 8 && g2.change > 2, g2);
   await ev(`recForget()`); await sleep(300);
 
   // leave the route: a new one must be worked out by itself

@@ -41,8 +41,9 @@
 
   #ar, #mapAr { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
   #safeProbe { position: fixed; left: 0; top: 0; width: 0; height: env(safe-area-inset-top); pointer-events: none; }
-  #camLabel { left: 10px; top: max(10px, env(safe-area-inset-top)); }
-  #flipBtn { right: 10px; top: max(10px, env(safe-area-inset-top)); }
+  /* The camera's own controls sit at the bottom right of its picture: the top is kept for the turn arrows and the board. */
+  #camLabel { right: 46px; bottom: 11px; padding: 3px 7px; border-radius: 9px; font-size: 10.5px; background: rgba(10,12,16,.4); }
+  #flipBtn { right: 8px; bottom: 6px; width: 32px; height: 32px; padding: 0; border-radius: 50%; font-size: 14px; background: rgba(10,12,16,.4); }
   #camMsg { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; text-align: center; padding: 20px; color: #fff; background: rgba(0,0,0,.75); }
   #camMsg p { margin: 0 0 12px; max-width: 320px; }
   #camMsg button { height: 42px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; }
@@ -111,7 +112,7 @@
     <video id="cam" playsinline muted autoplay></video>
     <canvas id="ar"></canvas>
     <div id="camLabel" class="chip hidden">Back camera</div>
-    <button id="flipBtn" class="ob hidden" type="button">🔄 Flip camera</button>
+    <button id="flipBtn" class="ob hidden" type="button" aria-label="Flip camera" title="Flip camera">🔄</button>
     <div id="camMsg" class="hidden"><div><p id="camMsgText"></p><button id="camRetry" type="button">Turn on camera</button></div></div>
   </div>
   <div id="mapPane">
@@ -164,6 +165,7 @@
 </div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="lane.js"></script>
 <script src="nav.js"></script>
 <script>
 'use strict';
@@ -638,7 +640,7 @@ function recCamFrame() {
     ctx.fillStyle = '#9aa3b2'; ctx.font = '600 15px system-ui, -apple-system, Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(camBusy ? 'Switching camera…' : 'Camera is off', C.x + C.w / 2, C.y + C.h / 2);
   }
-  navDraw(ctx, C.x, C.y, C.w, C.h, 10);   // route band, turn chevrons and banner, the same as on screen
+  navDraw(ctx, C.x, C.y, C.w, C.h, 6);   // route band, turn chevrons and banner, the same as on screen
   recStamp(ctx, C);
   ctx.restore();
 }
@@ -661,7 +663,7 @@ function recMapFrame() {
     navDrawMapTurn(ctx, bw, bh); ctx.restore();
   }
   // With the camera off the map is the whole video, so the banner and the date line go here.
-  if (!st.cam) { if (nav) navDrawBanner(ctx, M.x, M.y, M.w, M.h, 10); recStamp(ctx, M); }
+  if (!st.cam) { if (nav) navDrawBanner(ctx, M.x, M.y, M.w, M.h, 6); recStamp(ctx, M); }
   // The map makers must be credited wherever their pictures are shown, the video included.
   const credit = 'Imagery © Esri, Maxar · © OpenFreeMap © OpenStreetMap';
   ctx.font = '500 9px system-ui, -apple-system, Segoe UI, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
