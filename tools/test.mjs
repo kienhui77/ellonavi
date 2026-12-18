@@ -258,7 +258,7 @@ try {
     return { w: c.width, h: c.height, any, band, white, turnOnMap: map.getSource('turn').serialize().data.features ? map.getSource('turn').serialize().data.features.length : 0 }; })()`);
   let a1 = await ar(); console.log('over the camera', JSON.stringify(a1));
   check('blue band is drawn on the road in the camera picture', a1.band > 4000, a1);
-  check('chevrons and banner are drawn over the camera picture', a1.white > 600, a1);
+  check('the turn arrows and the board are drawn over the camera picture', a1.white > 600, a1);
   // the band starts under the car, in the middle of the bottom edge of the camera picture
   const bandAt = () => ev(`(() => { const c = $('ar'), y0 = Math.round(c.height * 0.9), d = c.getContext('2d').getImageData(0, y0, c.width, c.height - y0).data; let n = 0, sx = 0;
     for (let i = 0; i < d.length; i += 4) if (d[i + 3] >= 40 && d[i + 2] > 200 && d[i] < 215 && d[i + 3] < 200) { n++; sx += (i / 4) % c.width; }
@@ -278,6 +278,12 @@ try {
     const edge = c.getContext('2d').getImageData(0, 0, Math.round(8 * k), Math.round(navBanner.bottom * k)).data; let side = 0; for (let i = 3; i < edge.length; i += 4) if (edge[i] > 20) side++;
     return { bandLikeBehindStrip: band, drawnBesideTheBoard: side }; })()`);
   check('nothing drawn on the road shows beside or behind the board and its arrows', under.drawnBesideTheBoard === 0, under);
+  // no arrows stand over the road at the turn any more: between the board and the far end of the band nothing is drawn
+  const clear = await ev(`(() => { const c = $('ar'), k = c.height / $('camPane').clientHeight, y0 = Math.round((navBanner.bottom + 34) * k), d = c.getContext('2d').getImageData(0, y0, c.width, c.height - y0).data; let bandTop = -1, drawn = 0;
+    for (let y = 0; y < c.height - y0 && bandTop < 0; y++) { let n = 0; for (let x = 0; x < c.width; x++) { const i = (y * c.width + x) * 4; if (d[i + 3] >= 40 && d[i + 2] > 200 && d[i] < 215 && d[i + 3] < 200) n++; } if (n > 3) bandTop = y; }
+    const end = bandTop - Math.round(14 * k); for (let y = 0; y < end; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 40) drawn++;
+    return { rowsChecked: Math.max(0, end), drawn, turnAhead: !!(navBanner && navBanner.big) }; })()`);
+  check('no arrows stand over the road at the turn: the view between the board and the road band is clear', clear.turnAhead && clear.rowsChecked > 10 && clear.drawn === 0, clear);
   check('camera on: the arrows and the slim board take up less than a third of the picture, at its top', b1.big && b1.bottom < b1.paneH * 0.33, { bottom: b1.bottom, paneHeight: b1.paneH });
   // dragging the camera picture moves the band (to allow for how the phone sits in its holder)
   const cp = await ev(`(r => ({ x: r.left + r.width / 2, y: r.top + r.height * 0.85 }))($('camPane').getBoundingClientRect())`);

@@ -4,8 +4,8 @@
 //    chevrons standing over it;
 //  - a banner with the distance to the next turn, the instruction, the distance and time left and the time
 //    of arrival. It turns blue with running chevrons when the turn is coming up (the early reminder);
-//  - over the camera picture, when the camera is on: the same blue band laid on the road ahead and the
-//    chevrons along the outside of the turn.
+//  - over the camera picture, when the camera is on: the same blue band laid on the road ahead, held
+//    between the lane lines when the camera can see them (lane.js).
 // It uses the page's own position, map and camera (index.html) and two free services built on OpenStreetMap:
 // Photon to find a place from the words typed, and the OpenStreetMap routing server to work out the route.
 const SEARCH_URL = 'https://photon.komoot.io/api/';
@@ -397,26 +397,8 @@ function navDrawRoad(ctx, x, y, w, h, cutY) {
       ctx.restore();
     }
   }
-
-  // -- chevrons standing in a row from the next turn along the road that leaves it (on its outer side),
-  //    pointing the way: large close by,
-  //    smaller and smaller into the distance --
-  const m = navNextMan(along, 14);
-  if (m && m.side !== 'straight' && m.type !== 'arrive' && m.at - along < navRemindDist()) {
-    const dir = m.side === 'left' ? -1 : 1, list = [], wave = (performance.now() / 130) % 10;
-    for (let k = 0; k < 10; k++) {
-      const d = m.at - along - 5 + k * 8; if (d < 9 || along + d > nav.total) continue;
-      const l = at(d), l2 = at(d + 2);
-      let tx = l2[0] - l[0], tz = l2[1] - l[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
-      // (tz, -tx) points to the right of the route; the chevrons stand 2.5 m to the other side of the turn
-      const p = proj(l[0] - dir * tz * 2.5, -CAM_HEIGHT + 2.2, l[1] + dir * tx * 2.5); if (!p) continue;
-      const size = Math.min(f * 4.4 / p[2], h * 0.2); if (size < 5) continue;   // too far to see yet
-      if (p[1] - size * 0.62 < cutY) continue;   // it would poke up behind the board: leave it out
-      const lit = 1 - Math.min(1, Math.abs(((k - wave + 15) % 10) - 0.5) / 2.5);   // a light running along the row
-      list.push({ sx: p[0], sy: p[1], size: size * (1 + 0.22 * lit), a: (0.3 + 0.7 * lit) * smooth((d - 9) / 8) * smooth((size - 5) / 5), z: p[2] });
-    }
-    list.sort((a, b) => b.z - a.z).forEach(c => navChevron(ctx, c.sx, c.sy, c.size, dir > 0 ? 0 : Math.PI, c.a));
-  }
+  // (No arrows stand over the road at the turn: the user found them in the way. The turn is shown by the
+  //  strip of running arrows at the very top and by the band itself bending.)
 }
 // How far before a turn the reminder starts: about 25 seconds of driving, never less than 250 m
 // (in town) and never more than 800 m (on a fast road).
