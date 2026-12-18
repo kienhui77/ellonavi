@@ -13,7 +13,7 @@ A phone web page with a 3D map that follows you on the whole screen, guides you 
 - **Where to?**: type a place, street or address (or a position as two numbers) and pick from the list. Recent places are remembered on the phone.
 - **Guidance**:
   - a banner at the top with the distance to the next turn, the instruction, the distance and time left, and the **time of arrival**;
-  - on the map, a see-through blue band along the route, a white arrow on the road at the next turn and a row of glowing chevrons standing over the road that leaves the turn;
+  - on the map, a see-through blue band along the route, a white arrow on the road at the next turn and one tidy row of glowing chevrons lying on the road that leaves the turn (same size, evenly spaced);
   - **turn arrows**: during the reminder a slim strip of chevrons runs along the very top of the screen, streaming the way to turn, with the board under it; both are slim and see-through so they do not block the view;
   - **early reminder**: about 25 seconds of driving before a turn (never less than 250 m, never more than 800 m) the banner turns blue, flashes once and shows chevrons running the way to go;
   - leaving the route works out a new one by itself; arriving says so.

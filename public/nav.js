@@ -414,33 +414,34 @@ function navChevron(ctx, sx, sy, s, ang, alpha) {
   ctx.shadowBlur = Math.max(2, s * 0.12) * k; ctx.strokeStyle = '#f4f9ff'; ctx.lineWidth = s * 0.17; path(); ctx.stroke();
   ctx.restore();
 }
-// The same row of chevrons over the map: standing over the road that leaves the next turn, each turned the
-// way the road runs on screen, larger where the map is nearer. Drawn in the map's own screen points
-// (w by h), on screen and into the recording.
+// The row of chevrons over the map at the next turn: one tidy row lying on the road that leaves the turn.
+// All the same size, evenly spaced on the screen so they never pile up, each pointing the way the road
+// runs; only a light runs along the row. Drawn in the map's own screen points (w by h), on screen and
+// into the recording.
 function navDrawMapTurn(ctx, w, h) {
   if (!nav || nav.arrived || !nav.live || !mapReady) return;
   const along = nav.live.along, m = navNextMan(along, 14);
   if (!m || m.side === 'straight' || m.type === 'arrive' || m.at - along > navRemindDist()) return;
   const at = (d, from) => { const p = navPointAt(d, from), s = map.project([p.lng, p.lat]); return { p, x: s.x, y: s.y }; };
-  // two metres to the right on the screen, to measure how many screen points one metre is at each spot
-  const b = rad(map.getBearing() + 90), de = 2 * Math.sin(b), dn = 2 * Math.cos(b), ky = 110540;
-  const list = [], wave = (performance.now() / 110) % 9, cap = Math.min(w, h) * 0.2;
-  let ang = null;
-  for (let k = 0; k < 9; k++) {
-    const d = m.at - along - 6 + k * 13; if (d < 6 || along + d > nav.total) continue;
-    const c = at(along + d, nav.live.seg);
-    if (!isFinite(c.x) || !isFinite(c.y) || c.x < -80 || c.x > w + 80 || c.y < -80 || c.y > h + 80) continue;
-    const q = map.project([c.p.lng + de / (111320 * Math.cos(rad(c.p.lat))), c.p.lat + dn / ky]), ppm = Math.hypot(q.x - c.x, q.y - c.y) / 2;
-    if (!isFinite(ppm) || ppm <= 0) continue;
-    const size = clamp(ppm * 18, 20, cap);
-    const lit = 1 - Math.min(1, Math.abs(((k - wave + 13.5) % 9) - 0.5) / 2.4);
-    // each chevron points the way the road runs on at its own spot
-    const c2 = at(Math.min(nav.total, along + d + 9), c.p.seg);
-    if (isFinite(c2.x) && isFinite(c2.y) && Math.hypot(c2.x - c.x, c2.y - c.y) > 0.5) ang = Math.atan2(c2.y - c.y, c2.x - c.x);
-    if (ang == null) continue;
-    list.push({ x: c.x, y: c.y - size * 0.7, size: size * (1 + 0.25 * lit), ang, a: (0.3 + 0.7 * lit) * smooth((d - 6) / 10) });
+  const size = clamp(Math.min(w, h) * 0.075, 22, 34), gap = size * 0.72, N = 5;
+  const d0 = Math.max(6, m.at - along + 16), list = [], wave = (performance.now() / 150) % (N + 3);
+  let prev = at(along + d0, nav.live.seg), run = gap;       // the first one sits clear of the corner and its white arrow
+  if (!isFinite(prev.x) || !isFinite(prev.y)) return;
+  for (let d = d0 + 2; d < d0 + 260 && list.length < N && along + d <= nav.total; d += 2) {
+    const c = at(along + d, prev.p.seg);
+    if (!isFinite(c.x) || !isFinite(c.y)) break;
+    const step = Math.hypot(c.x - prev.x, c.y - prev.y);
+    if (step > 0.01 && run + step >= gap) {
+      const u = (gap - run) / step, x = prev.x + (c.x - prev.x) * u, y = prev.y + (c.y - prev.y) * u;
+      if (x < -40 || x > w + 40 || y < -40 || y > h + 40) break;
+      const k = list.length, lit = 1 - Math.min(1, Math.abs(k - wave + 1) / 1.6);
+      const far = at(Math.min(nav.total, along + d + 10), c.p.seg), fx = isFinite(far.x) && isFinite(far.y) && Math.hypot(far.x - x, far.y - y) > 1;   // the road's direction over the next 10 m, so a kink does not twist one arrow
+      list.push({ x, y, ang: fx ? Math.atan2(far.y - y, far.x - x) : Math.atan2(c.y - prev.y, c.x - prev.x), a: 0.5 + 0.5 * lit });
+      run = step * (1 - u);
+    } else run += step;
+    prev = c;
   }
-  list.sort((p, q) => p.y - q.y).forEach(c => navChevron(ctx, c.x, c.y, c.size, c.ang, c.a));
+  list.forEach(c => navChevron(ctx, c.x, c.y, size, c.ang, c.a));
 }
 // The little arrow in the banner.
 function navIcon(ctx, cx, cy, m, k) {
