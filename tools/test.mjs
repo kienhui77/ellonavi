@@ -435,8 +435,11 @@ try {
   check('arrival time is shown with the distance and time left', near && /^\d{1,2}:\d{2}/.test(near.eta) && /(km|m) . \d+ (min|h)/.test(near.left), near && { arrive: near.eta, left: near.left });
   check('camera off: the turn arrows are at the very top, the slim board under them, and the map buttons below both', m1.shifted && m1.banner && m1.banner.big && m1.banner.stripY <= 12 && m1.banner.bottom > 80 && m1.banner.bottom < 125 && m1.speedTop >= m1.banner.bottom, { shifted: m1.shifted, arrowsBottom: m1.banner && m1.banner.bottom, speedTop: m1.speedTop });
   const strip = () => ev(`(() => { const c = $('mapAr'), k = c.width / $('mapPane').clientWidth, y0 = Math.round(navBanner.stripY * k), d = c.getContext('2d').getImageData(0, y0, c.width, Math.round(navBanner.stripH * k)).data, o = []; for (let i = 0; i < d.length; i += 16) o.push(d[i] > 200 && d[i + 3] > 200 ? 1 : 0); return o.join(''); })()`);
-  const s1 = await strip(); await sleep(170); const s2 = await strip();
-  let moved = 0, lit = 0; for (let i = 0; i < s1.length; i++) { if (s1[i] === '1') lit++; if (s1[i] !== s2[i]) moved++; }
+  // three snapshots at uneven moments: the arrows run in a repeating pattern, and two snapshots exactly one
+  // repeat apart look the same (that made this check fail once on 19 Dec 2026 with nothing wrong)
+  const s1 = await strip(); await sleep(170); const s2 = await strip(); await sleep(95); const s3 = await strip();
+  let moved = 0, moved3 = 0, lit = 0; for (let i = 0; i < s1.length; i++) { if (s1[i] === '1') lit++; if (s1[i] !== s2[i]) moved++; if (s2[i] !== s3[i]) moved3++; }
+  moved = Math.max(moved, moved3);
   check('the turn arrows at the top are moving', lit > 400 && moved > 150, { brightPoints: lit, changedPoints: moved });
   check('a row of arrows lies on the map at the next turn', m1.low > 250, { whitePixels: m1.low });
   // record with the camera off: the video is the full-screen map with the banner
