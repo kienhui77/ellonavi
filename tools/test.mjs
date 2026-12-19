@@ -302,13 +302,18 @@ try {
   // The road is drawn with the camera tilted by P and the road running D to the right of straight ahead,
   // with the lines of the car's lane XL and XR metres to its right, plus the outer lines of the next lanes.
   drive.mode = 'hold'; await sleep(700);
+  let PH = 0, CLUT = false;   // PH: how far the dashes are moved toward the car, in metres. CLUT: a caption, a signboard and posts in the picture too
   const scene = (P, D, XL, XR, lines) => ev(`(() => { const vw = video.videoWidth, vh = video.videoHeight, c = window.__road || (window.__road = document.createElement('canvas')); c.width = vw; c.height = vh;
     const x = c.getContext('2d'), f = CAM_FOCAL * Math.max(vw, vh), sp = Math.sin(${P}), cp = Math.cos(${P}), sd = Math.sin(${D}), cd = Math.cos(${D});
     const pr = (X, Z) => { const Xc = X * cd + Z * sd, Zc = -X * sd + Z * cd, zc = Zc * cp - CAM_HEIGHT * sp; return zc < 0.8 ? null : [vw / 2 + f * Xc / zc, vh / 2 + f * (CAM_HEIGHT * cp + Zc * sp) / zc]; };
     x.fillStyle = '#a9bccd'; x.fillRect(0, 0, vw, vh); x.fillStyle = '#66696c'; x.fillRect(0, vh / 2 + f * Math.tan(${P}), vw, vh);
-    const quad = (X, Za, Zb) => { const p = [pr(X - 0.08, Za), pr(X + 0.08, Za), pr(X + 0.08, Zb), pr(X - 0.08, Zb)]; if (p.some(q => !q)) return; x.beginPath(); p.forEach((q, i) => i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1])); x.closePath(); x.fill(); };
+    const quad = (X, Za, Zb) => { Za = Math.max(Za, 1.5); if (Zb <= Za) return; const p = [pr(X - 0.08, Za), pr(X + 0.08, Za), pr(X + 0.08, Zb), pr(X - 0.08, Zb)]; if (p.some(q => !q)) return; x.beginPath(); p.forEach((q, i) => i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1])); x.closePath(); x.fill(); };
     x.fillStyle = '#f2f2ee';
-    if (${lines}) { for (let Z = 2.5; Z < 90; Z += 9) { quad(${XL}, Z, Z + 4); quad(${XR}, Z, Z + 4); } for (let Z = 2.5; Z < 90; Z += 2) { quad(${XL} - 3.4, Z, Z + 2.05); quad(${XR} + 3.4, Z, Z + 2.05); } }
+    if (${lines}) { for (let Z = 2.5 - ${PH}; Z < 90; Z += 9) { quad(${XL}, Z, Z + 4); quad(${XR}, Z, Z + 4); } for (let Z = 2.5; Z < 90; Z += 2) { quad(${XL} - 3.4, Z, Z + 2.05); quad(${XR} + 3.4, Z, Z + 2.05); } }
+    if (${CLUT}) { const hor = vh / 2 + f * Math.tan(${P}), u = vw / 960;   // things that are not lane lines: writing above the road, a signboard, posts, a bright kerb stone
+      x.fillStyle = 'rgba(28,48,70,.8)'; x.font = '700 ' + Math.round(24 * u) + 'px system-ui, Segoe UI, sans-serif'; x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillText('Drawn test road', 100 * u, hor - 26 * u);
+      x.fillStyle = '#f4f4f0'; x.fillRect(640 * u, hor - 120 * u, 150 * u, 46 * u); x.fillStyle = '#20324a'; x.font = '700 ' + Math.round(20 * u) + 'px system-ui, Segoe UI, sans-serif'; x.fillText('KUALA LUMPUR', 646 * u, hor - 90 * u);
+      x.strokeStyle = '#f4f4f0'; x.lineWidth = 5 * u; x.beginPath(); x.moveTo(715 * u, hor - 74 * u); x.lineTo(700 * u, hor + 20 * u); x.moveTo(250 * u, hor - 150 * u); x.lineTo(262 * u, hor + 12 * u); x.moveTo(150 * u, hor + 60 * u); x.lineTo(205 * u, hor + 96 * u); x.stroke(); }
     // shown in place of the camera picture too, so the test pictures show what the app was looking at
     if (!c.parentNode) { c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1'; $('camPane').insertBefore(c, $('ar')); }
     laneTestSrc = c; return true; })()`);
@@ -348,6 +353,29 @@ try {
   os = await outside(P, D, XL, XR);
   check('still nothing outside the lane lines after the car has drifted', os.inside > 3000 && os.outsideTheLines <= os.inside / 1000 && os.aboveTheRoad <= 30, os);
   check('it keeps following as the car drifts in the lane and the road swings', low >= 0.8 && ln.conf >= 0.9 && Math.abs(ln.pitch - P) < 0.02 && Math.abs(ln.yaw - D) < 0.02 && Math.abs(ln.xl - XL) < 0.25 && Math.abs(ln.xr - XR) < 0.25 && between(br), { lowestConfidence: low, found: round3(ln), drawn: round3({ pitch: P, yaw: D, xl: XL, xr: XR }), band: round3(br) });
+  // ---- the fault found on 19 Dec 2026: standing still, with the dashes at a certain place, a single close dash
+  //      and a caption above the road were taken for a lane line, and the wrong lines were then kept for good ----
+  const judge = (ln, P, D, XL, XR) => !(ln.conf > 0) ? 'none' : Math.abs(ln.pitch - P) < 0.025 && Math.abs(ln.yaw - D) < 0.03 && Math.abs(ln.xl - XL) < 0.3 && Math.abs(ln.xr - XR) < 0.3 ? 'right' : 'wrong';
+  P = 0.05; D = 0; XL = -1.75; XR = 1.75; CLUT = true;
+  const still = { right: 0, none: 0, wrong: 0, wrongAt: [] };
+  for (PH = 0; PH < 9; PH += 1) { await scene(P, D, XL, XR, true); await ev('laneReset(); 0'); await sleep(1500); const v = judge(await laneNow(), P, D, XL, XR); still[v]++; if (v === 'wrong') { still.wrongAt.push(PH); await shot('9d3-lane-wrong-' + PH + '.jpg'); } }
+  check('standing still at nine places along the dashes, with writing, a signboard and posts in the picture: never the wrong lines, and the right ones at least four times (a first sighting needs two dashes in view)', still.wrong === 0 && still.right >= 4, still);
+  PH = 2.5; await scene(P, D, XL, XR, true); await ev('laneReset(); 0'); await sleep(1500);
+  ln = await laneNow(); br = await bandRow(P, D, XL, XR); os = await outside(P, D, XL, XR);
+  await shot('9d4-lane-standing-still.jpg');
+  check('the picture that went wrong in the demo (standing still, a dash right under the car): right lines, band between them, nothing outside', judge(ln, P, D, XL, XR) === 'right' && ln.conf >= 0.9 && between(br) && os.inside > 3000 && os.outsideTheLines <= os.inside / 1000 && os.aboveTheRoad <= 30, { found: round3(ln), band: round3(br), drawn: os });
+  // pushed into that wrong state on purpose: it must notice and let go by itself
+  await ev('lane.vx = lane.W * 74 / 256; lane.vy = lane.H * 66 / 192; lane.mL = -0.41; lane.mR = 1.38; lane.conf = 1; lane.miss = 0; 0');
+  let healed = null; const h0 = Date.now();
+  for (let i = 0; i < 40 && healed == null; i++) { await sleep(250); if (judge(await laneNow(), P, D, XL, XR) !== 'wrong') healed = (Date.now() - h0) / 1000; }
+  await sleep(1500); ln = await laneNow();
+  check('put into the wrong state seen in the demo, it lets go by itself within ten seconds and finds the right lines again', healed != null && judge(ln, P, D, XL, XR) === 'right', { secondsToLetGo: healed, found: round3(ln) });
+  // driving: the dashes slide toward the car while it drifts in its lane; looked at twenty times
+  const drv = { right: 0, none: 0, wrong: 0 };
+  for (let i = 0; i < 20; i++) { PH = (PH + 2.3) % 9; XL = -1.75 + 0.4 * Math.sin(i / 3); XR = XL + 3.5; D = 0.03 * Math.sin(i / 4); await scene(P, D, XL, XR, true); await sleep(200); drv[judge(await laneNow(), P, D, XL, XR)]++; }
+  await shot('9d5-lane-driving.jpg');
+  check('driving with the dashes sliding by and the car drifting: never the wrong lines, the right ones at least 17 looks in 20', drv.wrong === 0 && drv.right >= 17, drv);
+  PH = 2.5; CLUT = false;   // back to the plain road for the checks that follow
   // no paint on the road: it must let go and fall back to placing the band from GPS, not invent lines
   await scene(P, D, XL, XR, false); for (let i = 0; i < 40; i++) { await sleep(250); if ((await laneNow()).conf === 0) break; } await sleep(600);
   ln = await laneNow(); const b3 = await bandAt();
